@@ -9,6 +9,8 @@ import { makeClient, loadCall } from "./coingecko.ts";
 const PORT = Number(process.env.PORT ?? 8787);
 const WEB = join(import.meta.dirname, "..", "web");
 const MAX_CALLS = 100;
+const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // base58 Solana address
+const LOCAL_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const client = makeClient({ cacheDir: join(import.meta.dirname, "..", "cache") });
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
 
@@ -22,7 +24,14 @@ function readBody(req: any): Promise<string> {
 
 async function check(body: any) {
   const rule: Rule = { ...DEFAULT_RULE, ...(body.rule ?? {}) };
-  const calls = (body.calls ?? []).slice(0, MAX_CALLS).map((c: any, i: number) => ({ id: String(i + 1), mint: String(c.mint), at: Math.floor(Number(c.at)), label: c.label ?? `Call ${i + 1}` }));
+  const raw = Array.isArray(body.calls) ? body.calls.slice(0, MAX_CALLS) : [];
+  const calls = raw.map((c: any, i: number) => {
+    const mint = String(c?.mint ?? "");
+    const at = Math.floor(Number(c?.at));
+    if (!MINT.test(mint)) throw new Error(`call ${i + 1}: not a Solana token address`);
+    if (!Number.isFinite(at) || at < 1.5e9 || at > Date.now() / 1000) throw new Error(`call ${i + 1}: bad call time`);
+    return { id: String(i + 1), mint, at, label: `Call ${i + 1}` };
+  });
   const inputs: Input[] = [];
   for (const c of calls) {
     try {
@@ -40,7 +49,11 @@ async function check(body: any) {
 
 createServer(async (req, res) => {
   try {
+    if (!LOCAL_HOSTS.has(String(req.headers.host))) { res.writeHead(403); return res.end("local use only"); } // DNS rebinding
     if (req.method === "POST" && req.url === "/api/check") {
+      const origin = req.headers.origin;
+      if (origin && !LOCAL_HOSTS.has(origin.replace(/^https?:\/\//, ""))) { res.writeHead(403); return res.end("cross-origin request refused"); }
+      if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) { res.writeHead(415); return res.end("json only"); }
       const out = await check(JSON.parse(await readBody(req)));
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(out));
@@ -54,4 +67,4 @@ createServer(async (req, res) => {
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: (e as Error).message }));
   }
-}).listen(PORT, () => console.log(`Caller check on http://localhost:${PORT} (data: ${client.source === "pro" ? "CoinGecko pro API" : "public route, no key"})`));
+}).listen(PORT, "127.0.0.1", () => console.log(`Caller check on http://localhost:${PORT} (data: ${client.source === "pro" ? "CoinGecko pro API" : "public route, no key"})`));

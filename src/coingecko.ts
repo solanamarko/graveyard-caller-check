@@ -72,13 +72,13 @@ export function choosePool(pools: PoolSnapshot[], at: number): PoolSnapshot | nu
 
 /** Pool list plus minute candles covering one hour before the call to the end of the hold window. */
 export async function loadCall(client: Client, mint: string, at: number, windowSec: number) {
-  const pools = parsePools(await client.get(`/networks/solana/tokens/${mint}/pools?page=1`));
+  const pools = parsePools(await client.get(`/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`));
   const pool = choosePool(pools, at);
   if (!pool) return { pool: null, candles: [] as Candle[] };
   const candles: Candle[] = [];
   let before = at + windowSec + 60;
   for (let page = 0; page < 5; page++) {
-    const got = parseOhlcv(await client.get(`/networks/solana/pools/${pool.address}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=${before}`));
+    const got = parseOhlcv(await client.get(`/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=${Math.floor(before)}`));
     candles.unshift(...got.filter((k) => !candles.some((x) => x.t === k.t)));
     if (got.length < 1000 || got[0].t <= at - 3600) break;
     before = got[0].t;
