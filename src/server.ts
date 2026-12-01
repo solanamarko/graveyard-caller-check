@@ -5,6 +5,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { backtest, DEFAULT_RULE, DEFAULT_COSTS, type Input, type Rule } from "./engine.ts";
 import { makeClient, loadCall } from "./coingecko.ts";
+import { walletBuys, ADDRESS } from "./wallet.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const WEB = join(import.meta.dirname, "..", "web");
@@ -50,11 +51,18 @@ async function check(body: any) {
 createServer(async (req, res) => {
   try {
     if (!LOCAL_HOSTS.has(String(req.headers.host))) { res.writeHead(403); return res.end("local use only"); } // DNS rebinding
-    if (req.method === "POST" && req.url === "/api/check") {
+    if (req.method === "POST" && (req.url === "/api/check" || req.url === "/api/wallet")) {
       const origin = req.headers.origin;
       if (origin && !LOCAL_HOSTS.has(origin.replace(/^https?:\/\//, ""))) { res.writeHead(403); return res.end("cross-origin request refused"); }
       if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) { res.writeHead(415); return res.end("json only"); }
-      const out = await check(JSON.parse(await readBody(req)));
+      const body = JSON.parse(await readBody(req));
+      let out: unknown;
+      if (req.url === "/api/wallet") {
+        const address = String(body.address ?? "");
+        if (!ADDRESS.test(address)) throw new Error("not a Solana address");
+        const { buys, scanned } = await walletBuys(address, { limit: Math.min(Number(body.limit) || 40, 300) });
+        out = { scanned, buys: buys.map((b) => ({ mint: b.mint, at: b.at, quoteSpent: b.quoteSpent, quote: b.quote })) };
+      } else out = await check(body);
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(out));
     }

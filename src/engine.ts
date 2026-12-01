@@ -32,9 +32,10 @@ export type Costs = {
   depthScale: number; // 1 = base case; 0.5 and 2 give the sensitivity band
   deadAfterSec: number; // no trade for this long before the exit time: treated as unsellable
   noExit: "zero" | "lastPrice"; // how an unsellable position is valued
+  nowSec?: number; // a hold window that has not ended by now is "open" and left out (defaults to the clock)
 };
 
-export type Status = "take_profit" | "stop" | "time_stop" | "no_exit" | "not_entered" | "no_data";
+export type Status = "take_profit" | "stop" | "time_stop" | "no_exit" | "open" | "not_entered" | "no_data";
 
 export type Trade = {
   callId: string;
@@ -178,6 +179,9 @@ export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candl
     lastClose = k.c;
   }
 
+  if (exitPx === undefined && end > (costs.nowSec ?? Date.now() / 1000)) {
+    return { ...base, status: "open", entryT: entry.t, entryPx, note: "hold window not over yet" };
+  }
   if (exitPx === undefined) {
     // time stop: sell at the exit time if anyone was still trading in the hour before it
     exitT = end;
@@ -221,6 +225,7 @@ export type Summary = {
   calls: number;
   entered: number;
   notEntered: number;
+  open: number; // hold window still running: left out
   noData: number;
   takeProfit: number;
   stops: number;
@@ -239,7 +244,7 @@ export type Summary = {
 };
 
 export function summarize(trades: Trade[], rule: Rule): Summary {
-  const entered = trades.filter((t) => t.status !== "not_entered" && t.status !== "no_data");
+  const entered = trades.filter((t) => t.status !== "not_entered" && t.status !== "no_data" && t.status !== "open");
   const surv = entered.filter((t) => t.alive);
   const sum = (xs: Trade[], f: (t: Trade) => number) => xs.reduce((a, t) => a + f(t), 0);
   const invested = entered.length * rule.sizeUsd;
@@ -250,6 +255,7 @@ export function summarize(trades: Trade[], rule: Rule): Summary {
     calls: trades.length,
     entered: entered.length,
     notEntered: trades.filter((t) => t.status === "not_entered").length,
+    open: trades.filter((t) => t.status === "open").length,
     noData: trades.filter((t) => t.status === "no_data").length,
     takeProfit: entered.filter((t) => t.status === "take_profit").length,
     stops: entered.filter((t) => t.status === "stop").length,

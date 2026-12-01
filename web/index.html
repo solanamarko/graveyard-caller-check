@@ -34,7 +34,7 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertic
 th{color:var(--mute);font-weight:500}td.m{font-family:"JetBrains Mono",monospace}
 tr.t{cursor:pointer}tr.t:hover td{background:#1a1e24}
 .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
-.take_profit{color:var(--good)}.stop{color:var(--bad)}.time_stop{color:var(--accent)}.no_exit,.not_entered,.no_data{color:var(--dead)}
+.take_profit{color:var(--good)}.stop{color:var(--bad)}.time_stop{color:var(--accent)}.no_exit,.not_entered,.no_data,.open{color:var(--dead)}
 .chart td{padding:4px 6px 14px}
 .note{font-size:12px;color:var(--mute);margin-top:10px}
 .err{color:var(--bad);font-size:13px;margin-top:10px}
@@ -51,6 +51,10 @@ footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mut
       <label for="calls">One per line: token address, then the call time (UTC) or unix seconds</label>
       <textarea id="calls" spellcheck="false" placeholder="XhA6oYjFSpe8HxhFJJopxxFAQKcQmEwHZXF6DRJpump 2026-09-18 19:29:16"></textarea>
       <button class="link" id="sample">Load a sample list</button>
+      <div class="k" style="margin-top:16px">Or your own buys</div>
+      <div class="row" style="margin-top:8px"><input id="wallet" placeholder="Solana wallet address" spellcheck="false" aria-label="Solana wallet address"><button class="btn" id="connect" style="margin-top:0;flex:0 0 auto;width:auto;padding:8px 12px">Connect</button></div>
+      <button class="link" id="import">Import this wallet's buys</button>
+      <div class="note" id="wnote">Read-only: we only see the public address. Nothing is signed.</div>
       <div class="k" style="margin-top:16px">Rule</div>
       <div class="row"><div><label>Buy after (s)</label><input id="delay" value="60"></div><div><label>Size ($)</label><input id="size" value="100"></div></div>
       <div class="row"><div><label>Take profit (x)</label><input id="tp" value="2"></div><div><label>Stop (−%)</label><input id="sl" value="50"></div><div><label>Sell after (h)</label><input id="hold" value="6"></div></div>
@@ -86,7 +90,24 @@ const pct = (x) => x === null || x === undefined ? "n/a" : (x >= 0 ? "+" : "") +
 const usd = (x) => "$" + x.toFixed(2);
 const px = (x) => x === undefined ? "–" : x === 0 ? "0" : "$" + (x < 0.01 ? x.toPrecision(3) : x.toFixed(4));
 const when = (t) => { const d = new Date(t * 1000); return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }); };
-const names = { take_profit: "take profit", stop: "stop", time_stop: "time stop", no_exit: "could not exit", not_entered: "not entered", no_data: "no data" };
+const names = { take_profit: "take profit", stop: "stop", time_stop: "time stop", no_exit: "could not exit", open: "still open", not_entered: "not entered", no_data: "no data" };
+$("connect").onclick = async () => {
+  const p = window.phantom?.solana ?? window.solflare ?? window.solana;
+  if (!p) { $("wnote").textContent = "No Phantom or Solflare found in this browser. Paste the address instead."; return; }
+  try { const r = await p.connect(); $("wallet").value = (r?.publicKey ?? p.publicKey).toString(); $("import").click(); }
+  catch { $("wnote").textContent = "Connection cancelled."; }
+};
+$("import").onclick = async () => {
+  const address = $("wallet").value.trim();
+  if (!address) { $("wnote").textContent = "Connect a wallet or paste an address first."; return; }
+  $("wnote").textContent = "Reading the wallet's last 40 transactions (about a minute on the public Solana connection)…";
+  try {
+    const r = await (await fetch("/api/wallet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) })).json();
+    if (r.error) throw new Error(r.error);
+    $("calls").value = r.buys.map((b) => `${b.mint} ${b.at}`).join("\n");
+    $("wnote").textContent = `${r.buys.length} tokens bought in the last ${r.scanned} transactions. Each first buy is now a call: press Run.`;
+  } catch (e) { $("wnote").textContent = e.message; }
+};
 $("sample").onclick = () => { $("calls").value = "XhA6oYjFSpe8HxhFJJopxxFAQKcQmEwHZXF6DRJpump 2026-09-18 19:29:16"; };
 function parse(text) {
   return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l, i) => {
@@ -126,12 +147,12 @@ function render(r) {
   $("net").textContent = pct(s.netReturn); $("net").className = "v " + (s.netReturn < 0 ? "bad" : "good");
   $("surv").textContent = s.survivorsEntered ? pct(s.survivorsNetReturn) : "none alive";
   $("gap").textContent = s.survivorshipGapPts === null ? "n/a" : s.survivorshipGapPts.toFixed(0) + " pts";
-  $("costs").textContent = `${s.entered} entered · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
+  $("costs").textContent = `${s.entered} entered${s.open ? ` · ${s.open} still open, left out` : ""} · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
   $("band").textContent = `If pools were half as deep: ${pct(r.band.shallowPools)} · twice as deep: ${pct(r.band.deepPools)} · if dead coins could be sold at their last price: ${pct(r.band.sellableAtLastPrice)}`;
   $("dead").textContent = `${s.deadNow} / ${s.entered}`; $("tps").textContent = s.takeProfit; $("tpsub").textContent = `stops ${s.stops} · time stops ${s.timeStops}`; $("noexit").textContent = s.noExit;
   let h = "<tr><th>Call</th><th>Called (UTC)</th><th>Buy</th><th>Sell</th><th>Outcome</th><th>Net</th></tr>";
   r.trades.forEach((t, i) => {
-    h += `<tr class="t" data-i="${i}"><td>${t.label}${t.alive ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${t.status === "not_entered" || t.status === "no_data" ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
+    h += `<tr class="t" data-i="${i}"><td>${t.label}${t.alive ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${t.status === "not_entered" || t.status === "no_data" || t.status === "open" ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
   });
   $("tbl").innerHTML = h;
   document.querySelectorAll("tr.t").forEach((tr) => tr.onclick = () => {

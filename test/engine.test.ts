@@ -104,3 +104,12 @@ test("no trade inside the entry window: not entered and not counted", () => {
   assert.equal(t.status, "not_entered");
   assert.equal(summarize([t], DEFAULT_RULE).entered, 0);
 });
+
+test("a call whose hold window has not ended yet is open and left out, not counted as unsellable", () => {
+  const cs = [k(60, 1, 1, 1, 1)];
+  const t = simulate(call("fresh"), deepPool(true), cs, DEFAULT_RULE, { ...DEFAULT_COSTS, nowSec: 600 });
+  assert.equal(t.status, "open");
+  const s = summarize([t], DEFAULT_RULE);
+  assert.equal(s.entered, 0);
+  assert.equal(s.open, 1);
+});
