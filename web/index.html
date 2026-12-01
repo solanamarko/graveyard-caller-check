@@ -60,7 +60,7 @@ footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mut
       <div class="row"><div><label>Take profit (x)</label><input id="tp" value="2"></div><div><label>Stop (−%)</label><input id="sl" value="50"></div><div><label>Sell after (h)</label><input id="hold" value="6"></div></div>
       <button class="btn" id="run">Run caller check</button>
       <div class="err" id="err"></div>
-      <p class="note">Nothing is signed or traded. Fills are conservative: next candle open after the call, stop before take profit when both are touched, and a coin nobody traded for an hour before the exit counts as zero.</p>
+      <p class="note">Nothing is signed or traded. Fills are conservative: next candle open after the call, stop before take profit when both are touched, a take profit only when the candle closes there (spikes are not fills), and a coin nobody traded for an hour before the exit counts as zero.</p>
     </div>
     <div>
       <div id="empty" class="card"><h1>What following these calls really returned</h1><p class="sub">Paste calls on the left. You get two numbers: what a survivors-only backtest says, and what you would really have made with every dead coin counted, after fees and slippage.</p></div>
@@ -108,7 +108,8 @@ $("import").onclick = async () => {
     $("wnote").textContent = `${r.buys.length} tokens bought in the last ${r.scanned} transactions. Each first buy is now a call: press Run.`;
   } catch (e) { $("wnote").textContent = e.message; }
 };
-$("sample").onclick = () => { $("calls").value = "XhA6oYjFSpe8HxhFJJopxxFAQKcQmEwHZXF6DRJpump 2026-09-18 19:29:16"; };
+$("sample").onclick = async () => { $("calls").value = (await (await fetch("/api/demo")).text()).trim(); };
+if (new URLSearchParams(location.search).has("demo")) $("sample").onclick().then(() => $("run").click());
 function parse(text) {
   return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l, i) => {
     const [mint, ...rest] = l.split(/[\s,;]+/);
@@ -148,18 +149,20 @@ function render(r) {
   $("surv").textContent = s.survivorsEntered ? pct(s.survivorsNetReturn) : "none alive";
   $("gap").textContent = s.survivorshipGapPts === null ? "n/a" : s.survivorshipGapPts.toFixed(0) + " pts";
   $("costs").textContent = `${s.entered} entered${s.open ? ` · ${s.open} still open, left out` : ""} · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
-  $("band").textContent = `If pools were half as deep: ${pct(r.band.shallowPools)} · twice as deep: ${pct(r.band.deepPools)} · if dead coins could be sold at their last price: ${pct(r.band.sellableAtLastPrice)}`;
+  $("band").textContent = `If pools were half as deep: ${pct(r.band.shallowPools)} · twice as deep: ${pct(r.band.deepPools)} · if dead coins could be sold at their last price: ${pct(r.band.sellableAtLastPrice)} · if one-candle spikes to the take profit could be sold: ${pct(r.band.takeProfitOnSpikes)}`;
   $("dead").textContent = `${s.deadNow} / ${s.entered}`; $("tps").textContent = s.takeProfit; $("tpsub").textContent = `stops ${s.stops} · time stops ${s.timeStops}`; $("noexit").textContent = s.noExit;
   let h = "<tr><th>Call</th><th>Called (UTC)</th><th>Buy</th><th>Sell</th><th>Outcome</th><th>Net</th></tr>";
   r.trades.forEach((t, i) => {
     h += `<tr class="t" data-i="${i}"><td>${t.label}${t.alive ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${t.status === "not_entered" || t.status === "no_data" || t.status === "open" ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
   });
   $("tbl").innerHTML = h;
+  const openRow = new URLSearchParams(location.search).get("open");
   document.querySelectorAll("tr.t").forEach((tr) => tr.onclick = () => {
     const i = +tr.dataset.i, row = $("c" + i);
     if (row.hidden && !row.dataset.done) { row.firstElementChild.innerHTML = chart(r.series[i] || [], r.trades[i]); row.dataset.done = 1; }
     row.hidden = !row.hidden;
   });
+  if (openRow) document.querySelector(`tr.t[data-i="${+openRow - 1}"]`)?.click();
 }
 </script>
 </body>

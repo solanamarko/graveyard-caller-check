@@ -10,7 +10,7 @@ const PUBLIC = "https://api.geckoterminal.com/api/v2";
 
 export type Client = { get: (path: string) => Promise<any>; source: "pro" | "public"; calls: () => number };
 
-export function makeClient(opts: { key?: string; cacheDir?: string; minGapMs?: number } = {}): Client {
+export function makeClient(opts: { key?: string; cacheDir?: string; demoDir?: string; minGapMs?: number } = {}): Client {
   const key = opts.key ?? process.env.COINGECKO_API_KEY;
   const base = key ? PRO : PUBLIC;
   const cacheDir = opts.cacheDir ?? "cache";
@@ -19,8 +19,11 @@ export function makeClient(opts: { key?: string; cacheDir?: string; minGapMs?: n
   let n = 0;
   mkdirSync(cacheDir, { recursive: true });
   async function get(path: string): Promise<any> {
-    const file = join(cacheDir, createHash("sha1").update(path).digest("hex") + ".json");
+    const name = createHash("sha1").update(path).digest("hex") + ".json";
+    const file = join(cacheDir, name);
     if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+    // recorded demo answers (committed in demo/cache): the demo runs with no key and no network
+    if (opts.demoDir && existsSync(join(opts.demoDir, name))) return JSON.parse(readFileSync(join(opts.demoDir, name), "utf8"));
     for (let attempt = 0; attempt < 6; attempt++) {
       const wait = last + gap - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));

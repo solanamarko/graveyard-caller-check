@@ -9,10 +9,11 @@ import { walletBuys, ADDRESS } from "./wallet.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const WEB = join(import.meta.dirname, "..", "web");
+const DEMO_CALLS = join(import.meta.dirname, "..", "demo", "calls.txt");
 const MAX_CALLS = 100;
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // base58 Solana address
 const LOCAL_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
-const client = makeClient({ cacheDir: join(import.meta.dirname, "..", "cache") });
+const client = makeClient({ cacheDir: join(import.meta.dirname, "..", "cache"), demoDir: join(import.meta.dirname, "..", "demo", "cache") });
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
 
 function readBody(req: any): Promise<string> {
@@ -51,6 +52,10 @@ async function check(body: any) {
 createServer(async (req, res) => {
   try {
     if (!LOCAL_HOSTS.has(String(req.headers.host))) { res.writeHead(403); return res.end("local use only"); } // DNS rebinding
+    if (req.method === "GET" && req.url === "/api/demo") {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      return res.end(existsSync(DEMO_CALLS) ? readFileSync(DEMO_CALLS, "utf8") : "");
+    }
     if (req.method === "POST" && (req.url === "/api/check" || req.url === "/api/wallet")) {
       const origin = req.headers.origin;
       if (origin && !LOCAL_HOSTS.has(origin.replace(/^https?:\/\//, ""))) { res.writeHead(403); return res.end("cross-origin request refused"); }

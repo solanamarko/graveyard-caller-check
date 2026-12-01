@@ -18,17 +18,23 @@ test("CHARM, real CoinGecko candles: matches the hand calculation to the cent", 
   const candles = parseOhlcv(JSON.parse(readFileSync("fixtures/charm-ohlcv-minute.json", "utf8")));
   assert.equal(pool.dex, "pumpswap"); // graduated pool beats the pump.fun curve
   const t = simulate(call("charm", at), pool, candles, DEFAULT_RULE, DEFAULT_COSTS);
-  // Independent check (Python, 01.12.2026): entry 1789759860 at 0.0003151373815720202, 2x touched 70 min later,
-  // depth in 29,813.42, out 42,162.54, fees 0.8878, slippage 2.5012, pnl 95.3502.
-  assert.equal(t.status, "take_profit");
+  // Independent check (Python, 01.12.2026): entry 1789759860 at 0.0003151373815720202. The 2x touch after 70 min
+  // was a spike that closed below 2x, so it is not a fill; the stop fires 126 min after entry at half the entry price.
+  // Depth in 29,813.42, out 21,081.27, fees 0.4474, slippage 0.8922, pnl -51.0092.
+  assert.equal(t.status, "stop");
   assert.equal(t.entryT, 1789759860);
-  assert.equal(t.exitT! - t.entryT!, 70 * 60);
+  assert.equal(t.exitT! - t.entryT!, 126 * 60);
   assert.equal(t.depthMethod, "constant_product");
   assert.equal(cents(t.entryDepthUsd!), 29813.42);
-  assert.equal(cents(t.exitDepthUsd!), 42162.54);
-  assert.equal(cents(t.feesUsd), 0.89);
-  assert.equal(cents(t.slippageUsd), 2.5);
-  assert.equal(cents(t.pnlUsd), 95.35);
+  assert.equal(cents(t.exitDepthUsd!), 21081.27);
+  assert.equal(cents(t.feesUsd), 0.45);
+  assert.equal(cents(t.slippageUsd), 0.89);
+  assert.equal(cents(t.pnlUsd), -51.01);
+  // the lenient reading (a spike to 2x counts) gives the earlier hand-checked +95.35
+  const lenient = simulate(call("charm", at), pool, candles, DEFAULT_RULE, { ...DEFAULT_COSTS, tpFill: "touch" });
+  assert.equal(lenient.status, "take_profit");
+  assert.equal(lenient.exitT! - lenient.entryT!, 70 * 60);
+  assert.equal(cents(lenient.pnlUsd), 95.35);
   assert.equal(t.alive, false); // reserve today $2,546: counted as dead
 });
 
@@ -112,4 +118,12 @@ test("a call whose hold window has not ended yet is open and left out, not count
   const s = summarize([t], DEFAULT_RULE);
   assert.equal(s.entered, 0);
   assert.equal(s.open, 1);
+});
+
+test("a take profit touched only by a spike is not a fill by default, and is under the lenient setting", () => {
+  const cs = [k(60, 1, 1, 1, 1), k(120, 1, 2.5, 1, 1.2), k(180, 1.2, 1.2, 1.2, 1.2)];
+  const strict = simulate(call("spike"), deepPool(true), cs, { ...DEFAULT_RULE, timeStopSec: 180 }, noCosts);
+  assert.notEqual(strict.status, "take_profit");
+  const lenient = simulate(call("spike"), deepPool(true), cs, { ...DEFAULT_RULE, timeStopSec: 180 }, { ...noCosts, tpFill: "touch" });
+  assert.equal(lenient.status, "take_profit");
 });

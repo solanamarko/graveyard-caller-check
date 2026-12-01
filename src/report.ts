@@ -33,7 +33,7 @@ const calls = lines.slice(0, limit).map((l, i) => {
   return { id: String(i + 1), mint: j.mint, at: Math.floor(Number(j.at)), label: j.label ?? `Call ${i + 1}` };
 });
 
-const client = makeClient();
+const client = makeClient({ demoDir: "demo/cache" });
 console.error(`source: ${client.source === "pro" ? "CoinGecko pro API (key)" : "public GeckoTerminal route (no key: slow)"}, ${calls.length} calls`);
 const inputs: Input[] = [];
 for (const c of calls) {
@@ -53,7 +53,7 @@ console.log(`take profit ${s.takeProfit} · stop ${s.stops} · time stop ${s.tim
 console.log(`NET, every coin counted: ${pct(s.netReturn)} ($${s.pnlUsd.toFixed(2)} on $${s.invested})`);
 console.log(`survivors only (${s.survivorsEntered}): ${pct(s.survivorsNetReturn)} · gap ${s.survivorshipGapPts === null ? "n/a" : s.survivorshipGapPts.toFixed(1) + " pts"}`);
 console.log(`costs: fees $${s.feesUsd.toFixed(2)} · slippage $${s.slippageUsd.toFixed(2)} · network $${s.txUsd.toFixed(2)}`);
-console.log(`band: pools half as deep ${pct(r.band.shallowPools)} · twice as deep ${pct(r.band.deepPools)} · unsellable valued at last price ${pct(r.band.sellableAtLastPrice)}`);
+console.log(`band: pools half as deep ${pct(r.band.shallowPools)} · twice as deep ${pct(r.band.deepPools)} · unsellable valued at last price ${pct(r.band.sellableAtLastPrice)} · take profit on spikes ${pct(r.band.takeProfitOnSpikes)}`);
 console.error(`CoinGecko calls made: ${client.calls()} (the rest from cache)`);
 const out = opt("out");
 if (out) writeFileSync(out, JSON.stringify({ generatedAt: new Date().toISOString(), source: client.source, ...r }, null, 1));

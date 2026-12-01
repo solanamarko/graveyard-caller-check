@@ -32,6 +32,7 @@ export type Costs = {
   depthScale: number; // 1 = base case; 0.5 and 2 give the sensitivity band
   deadAfterSec: number; // no trade for this long before the exit time: treated as unsellable
   noExit: "zero" | "lastPrice"; // how an unsellable position is valued
+  tpFill: "close" | "touch"; // close: the candle must close at or above the take profit; touch: a spike to it is enough
   nowSec?: number; // a hold window that has not ended by now is "open" and left out (defaults to the clock)
 };
 
@@ -80,6 +81,7 @@ export const DEFAULT_COSTS: Costs = {
   depthScale: 1,
   deadAfterSec: 3600,
   noExit: "zero",
+  tpFill: "close",
 };
 
 export const ALIVE_MIN_RESERVE_USD = 10_000;
@@ -135,6 +137,7 @@ function feeFor(dex: string | undefined, costs: Costs): number {
  * - entry at the OPEN of the first candle that starts at or after call time + delay (never a price from before the signal);
  * - inside a candle, if both the stop and the take profit are touched, the stop is assumed first;
  * - a candle that opens beyond a level fills at its open (gaps are not filled at the level);
+ * - a take profit counts only if the candle closes at or above it (wicks are not fills); a stop counts on a wick;
  * - at the exit time, if nobody traded for deadAfterSec, the position counts as unsellable (zero by default).
  */
 export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candle[], rule: Rule, costs: Costs, solRatio = 1): Trade {
@@ -174,7 +177,8 @@ export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candl
     if (!first && k.o <= slPx) { status = "stop"; exitPx = k.o; exitT = k.t; break; }
     if (!first && k.o >= tpPx) { status = "take_profit"; exitPx = k.o; exitT = k.t; break; }
     if (k.l <= slPx) { status = "stop"; exitPx = slPx; exitT = k.t; break; }
-    if (k.h >= tpPx) { status = "take_profit"; exitPx = tpPx; exitT = k.t; break; }
+    // a take profit needs the candle to CLOSE at or above the level: a one-candle spike (often a sandwich) is not a fill you could get
+    if (k.h >= tpPx && (costs.tpFill === "touch" || k.c >= tpPx)) { status = "take_profit"; exitPx = tpPx; exitT = k.t; break; }
     lastTradeT = k.t;
     lastClose = k.c;
   }
@@ -291,6 +295,7 @@ export function backtest(inputs: Input[], rule: Rule = DEFAULT_RULE, costs: Cost
       shallowPools: run({ ...costs, depthScale: costs.depthScale * 0.5 }).summary.netReturn,
       deepPools: run({ ...costs, depthScale: costs.depthScale * 2 }).summary.netReturn,
       sellableAtLastPrice: run({ ...costs, noExit: "lastPrice" }).summary.netReturn,
+      takeProfitOnSpikes: run({ ...costs, tpFill: "touch" }).summary.netReturn,
     },
   };
 }
