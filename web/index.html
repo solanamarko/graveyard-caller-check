@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graveyard · Caller check</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0f12;--panel:#15181d;--line:#262a31;--text:#e8eaed;--mute:#8a9099;--good:#3ecf8e;--bad:#ff6b6b;--dead:#6b7280;--accent:#f5c451}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Inter,system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.brand{font:700 18px Inter}.brand span{color:var(--mute);font-weight:500}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 16px;font-size:14px}
+.grid{display:grid;gap:14px}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:360px 1fr}
+@media(max-width:820px){.g3,.g2{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.k{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.v{font:600 30px "JetBrains Mono",monospace;margin-top:4px}
+.bad{color:var(--bad)}.good{color:var(--good)}.acc{color:var(--accent)}
+.cost{font:12px "JetBrains Mono",monospace;color:var(--mute);margin-top:6px}
+.hero{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}
+.strike{text-decoration:line-through;color:var(--mute);font:600 22px "JetBrains Mono",monospace}
+label{display:block;font-size:12px;color:var(--mute);margin:12px 0 4px}
+input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px "JetBrains Mono",monospace}
+textarea{height:150px;resize:vertical}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.btn{margin-top:14px;width:100%;background:var(--accent);color:#111;border:0;border-radius:8px;padding:11px;font:700 14px Inter;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:wait}
+.link{background:none;border:0;color:var(--accent);font:13px Inter;cursor:pointer;padding:0;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500}td.m{font-family:"JetBrains Mono",monospace}
+tr.t{cursor:pointer}tr.t:hover td{background:#1a1e24}
+.tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.take_profit{color:var(--good)}.stop{color:var(--bad)}.time_stop{color:var(--accent)}.no_exit,.not_entered,.no_data{color:var(--dead)}
+.chart td{padding:4px 6px 14px}
+.note{font-size:12px;color:var(--mute);margin-top:10px}
+.err{color:var(--bad);font-size:13px;margin-top:10px}
+footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mute)}
+#results{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><div class="brand">Graveyard <span>· Caller check</span></div><div class="note">Backtests count the coins that died.</div></header>
+  <div class="grid g2">
+    <div class="card">
+      <div class="k">Calls</div>
+      <label for="calls">One per line: token address, then the call time (UTC) or unix seconds</label>
+      <textarea id="calls" spellcheck="false" placeholder="XhA6oYjFSpe8HxhFJJopxxFAQKcQmEwHZXF6DRJpump 2026-09-18 19:29:16"></textarea>
+      <button class="link" id="sample">Load a sample list</button>
+      <div class="k" style="margin-top:16px">Rule</div>
+      <div class="row"><div><label>Buy after (s)</label><input id="delay" value="60"></div><div><label>Size ($)</label><input id="size" value="100"></div></div>
+      <div class="row"><div><label>Take profit (x)</label><input id="tp" value="2"></div><div><label>Stop (−%)</label><input id="sl" value="50"></div><div><label>Sell after (h)</label><input id="hold" value="6"></div></div>
+      <button class="btn" id="run">Run caller check</button>
+      <div class="err" id="err"></div>
+      <p class="note">Nothing is signed or traded. Fills are conservative: next candle open after the call, stop before take profit when both are touched, and a coin nobody traded for an hour before the exit counts as zero.</p>
+    </div>
+    <div>
+      <div id="empty" class="card"><h1>What following these calls really returned</h1><p class="sub">Paste calls on the left. You get two numbers: what a survivors-only backtest says, and what you would really have made with every dead coin counted, after fees and slippage.</p></div>
+      <div id="results">
+        <div class="card" style="margin-bottom:14px">
+          <div class="hero">
+            <div><div class="k">Net return, every coin counted</div><div class="v" id="net"></div><div class="cost" id="costs"></div></div>
+            <div><div class="k">Survivors only</div><div class="strike" id="surv"></div></div>
+            <div><div class="k">Survivorship gap</div><div class="v acc" id="gap"></div></div>
+          </div>
+          <div class="cost" id="band" style="margin-top:12px"></div>
+        </div>
+        <div class="grid g3" style="margin-bottom:14px">
+          <div class="card"><div class="k">Dead today</div><div class="v" id="dead"></div><div class="cost">pool reserve under $10k or under $1k traded in 24 h</div></div>
+          <div class="card"><div class="k">Hit take profit</div><div class="v good" id="tps"></div><div class="cost" id="tpsub"></div></div>
+          <div class="card"><div class="k">Could not exit</div><div class="v bad" id="noexit"></div><div class="cost">counted at zero</div></div>
+        </div>
+        <div class="card"><table id="tbl"></table><p class="note">Tap a row to see its price after the call, with the buy and sell marked.</p></div>
+      </div>
+    </div>
+  </div>
+  <footer>Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a> · onchain pools and minute candles · pool depth from the constant-product formula on today's reserve where the pool is constant product, otherwise a capped volume estimate</footer>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const pct = (x) => x === null || x === undefined ? "n/a" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+const usd = (x) => "$" + x.toFixed(2);
+const px = (x) => x === undefined ? "–" : x === 0 ? "0" : "$" + (x < 0.01 ? x.toPrecision(3) : x.toFixed(4));
+const when = (t) => { const d = new Date(t * 1000); return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }); };
+const names = { take_profit: "take profit", stop: "stop", time_stop: "time stop", no_exit: "could not exit", not_entered: "not entered", no_data: "no data" };
+$("sample").onclick = () => { $("calls").value = "XhA6oYjFSpe8HxhFJJopxxFAQKcQmEwHZXF6DRJpump 2026-09-18 19:29:16"; };
+function parse(text) {
+  return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l, i) => {
+    const [mint, ...rest] = l.split(/[\s,;]+/);
+    const tail = rest.join(" ");
+    const at = /^\d{9,11}$/.test(tail) ? Number(tail) : Date.parse(tail.replace(" ", "T") + (/[zZ+]/.test(tail) ? "" : "Z")) / 1000;
+    if (!mint || !isFinite(at)) throw new Error(`line ${i + 1}: need a token address and a time`);
+    return { mint, at, label: `Call ${i + 1}` };
+  });
+}
+function chart(series, t) {
+  if (!series.length) return "<span class='note'>no candles</span>";
+  const W = 640, H = 120, xs = series.map((p) => p[0]), ys = series.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const X = (x) => ((x - x0) / Math.max(1, x1 - x0)) * W, Y = (y) => H - ((Math.log(y) - Math.log(y0)) / Math.max(1e-9, Math.log(y1) - Math.log(y0))) * (H - 10) - 5;
+  const path = series.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(" ");
+  const mark = (tt, yy, c) => tt && yy ? `<circle cx="${X(tt)}" cy="${Y(yy)}" r="5" fill="${c}"/>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="price after the call, log scale"><path d="${path}" fill="none" stroke="#8a9099" stroke-width="1.5"/>${mark(t.entryT, t.entryPx, "#f5c451")}${t.exitPx ? mark(t.exitT, t.exitPx, t.netReturn >= 0 ? "#3ecf8e" : "#ff6b6b") : ""}</svg><div class="note">log scale · yellow = buy · ${t.exitPx ? "green or red = sell" : "no sell possible"}</div>`;
+}
+$("run").onclick = async () => {
+  $("err").textContent = "";
+  let calls;
+  try { calls = parse($("calls").value); } catch (e) { $("err").textContent = e.message; return; }
+  if (!calls.length) { $("err").textContent = "Paste at least one call."; return; }
+  const rule = { entryDelaySec: +$("delay").value, sizeUsd: +$("size").value, takeProfit: +$("tp").value || null, stopLoss: +$("sl").value ? +$("sl").value / 100 : null, timeStopSec: +$("hold").value * 3600 };
+  $("run").disabled = true; $("run").textContent = `Checking ${calls.length} call${calls.length > 1 ? "s" : ""}…`;
+  try {
+    const r = await (await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ calls, rule }) })).json();
+    if (r.error) throw new Error(r.error);
+    render(r);
+  } catch (e) { $("err").textContent = e.message; }
+  $("run").disabled = false; $("run").textContent = "Run caller check";
+};
+function render(r) {
+  const s = r.summary;
+  $("empty").style.display = "none"; $("results").style.display = "block";
+  $("net").textContent = pct(s.netReturn); $("net").className = "v " + (s.netReturn < 0 ? "bad" : "good");
+  $("surv").textContent = s.survivorsEntered ? pct(s.survivorsNetReturn) : "none alive";
+  $("gap").textContent = s.survivorshipGapPts === null ? "n/a" : s.survivorshipGapPts.toFixed(0) + " pts";
+  $("costs").textContent = `${s.entered} entered · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
+  $("band").textContent = `If pools were half as deep: ${pct(r.band.shallowPools)} · twice as deep: ${pct(r.band.deepPools)} · if dead coins could be sold at their last price: ${pct(r.band.sellableAtLastPrice)}`;
+  $("dead").textContent = `${s.deadNow} / ${s.entered}`; $("tps").textContent = s.takeProfit; $("tpsub").textContent = `stops ${s.stops} · time stops ${s.timeStops}`; $("noexit").textContent = s.noExit;
+  let h = "<tr><th>Call</th><th>Called (UTC)</th><th>Buy</th><th>Sell</th><th>Outcome</th><th>Net</th></tr>";
+  r.trades.forEach((t, i) => {
+    h += `<tr class="t" data-i="${i}"><td>${t.label}${t.alive ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${t.status === "not_entered" || t.status === "no_data" ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
+  });
+  $("tbl").innerHTML = h;
+  document.querySelectorAll("tr.t").forEach((tr) => tr.onclick = () => {
+    const i = +tr.dataset.i, row = $("c" + i);
+    if (row.hidden && !row.dataset.done) { row.firstElementChild.innerHTML = chart(r.series[i] || [], r.trades[i]); row.dataset.done = 1; }
+    row.hidden = !row.hidden;
+  });
+}
+</script>
+</body>
+</html>

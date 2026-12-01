@@ -38,6 +38,7 @@ export type Status = "take_profit" | "stop" | "time_stop" | "no_exit" | "not_ent
 
 export type Trade = {
   callId: string;
+  calledAt: number;
   label?: string;
   mint: string;
   pool?: string;
@@ -136,7 +137,7 @@ function feeFor(dex: string | undefined, costs: Costs): number {
  * - at the exit time, if nobody traded for deadAfterSec, the position counts as unsellable (zero by default).
  */
 export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candle[], rule: Rule, costs: Costs, solRatio = 1): Trade {
-  const base: Trade = { callId: call.id, label: call.label, mint: call.mint, status: "no_data", feesUsd: 0, slippageUsd: 0, txUsd: 0, pnlUsd: 0, netReturn: 0, alive: pool ? isAlive(pool) : false };
+  const base: Trade = { callId: call.id, calledAt: call.at, label: call.label, mint: call.mint, status: "no_data", feesUsd: 0, slippageUsd: 0, txUsd: 0, pnlUsd: 0, netReturn: 0, alive: pool ? isAlive(pool) : false };
   if (!pool || candlesIn.length === 0) return { ...base, note: "no pool or no candles" };
   base.pool = pool.address;
   base.dex = pool.dex;
