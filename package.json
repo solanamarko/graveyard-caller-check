@@ -1,0 +1,12 @@
+{
+  "name": "graveyard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Caller check: what following a list of Solana memecoin calls really returned, dead coins counted. Data by CoinGecko API.",
+  "engines": { "node": ">=23.6" },
+  "scripts": {
+    "test": "node --test test/",
+    "report": "node src/report.ts"
+  }
+}
