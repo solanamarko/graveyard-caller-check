@@ -40,33 +40,41 @@ await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceSca
 await cdp("Page.enable");
 
 // frames: a steady clock; each frame is a screenshot, the caption is drawn later by ffmpeg
+// frames follow the wall clock: a slow screenshot is repeated for the time it took, so the video plays in real time
 let frame = 0;
 const captions: { from: number; to: number; text: string }[] = [];
 let recording = true;
+let t0 = 0;
 const shooter = (async () => {
   while (recording) {
-    const t0 = Date.now();
+    const started = Date.now();
     const shot = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 85 });
-    if (shot?.data) writeFileSync(join(tmp, `f${String(frame++).padStart(5, "0")}.jpg`), Buffer.from(shot.data, "base64"));
-    await sleep(Math.max(0, 1000 / FPS - (Date.now() - t0)));
+    if (shot?.data && t0) {
+      const buf = Buffer.from(shot.data, "base64");
+      const upTo = Math.max(frame + 1, Math.floor(((Date.now() - t0) / 1000) * FPS));
+      while (frame < upTo) writeFileSync(join(tmp, `f${String(frame++).padStart(5, "0")}.jpg`), buf);
+    }
+    await sleep(Math.max(0, 1000 / FPS - (Date.now() - started)));
   }
 })();
+const clock = () => (t0 ? (Date.now() - t0) / 1000 : 0);
 // captions are drawn in the page (this ffmpeg has no subtitle filter) and also saved as an .srt next to the video
 const capBox = `(()=>{let c=document.getElementById('__cap');if(!c){c=document.createElement('div');c.id='__cap';c.style.cssText='position:fixed;z-index:99998;left:50%;bottom:36px;transform:translateX(-50%);max-width:1100px;padding:12px 22px;border-radius:10px;background:rgba(0,0,0,.78);color:#fff;font:600 24px/1.35 Inter,system-ui,sans-serif;text-align:center;pointer-events:none;transition:opacity .25s';document.body.appendChild(c)}return c})()`;
 const say = async (text: string) => {
-  const now = frame / FPS;
+  const now = clock();
   if (captions.length) captions[captions.length - 1].to = now;
   captions.push({ from: now, to: now + 999, text });
   await js(`(${capBox}).textContent=${JSON.stringify(text)}`);
 };
-
 // a visible cursor, so the viewer sees where the clicks go
 const cursor = `(()=>{let c=document.getElementById('__c');if(!c){c=document.createElement('div');c.id='__c';c.style.cssText='position:fixed;z-index:99999;width:18px;height:18px;border-radius:50%;background:rgba(245,196,81,.85);box-shadow:0 0 0 4px rgba(245,196,81,.25);pointer-events:none;transition:all .45s ease;left:700px;top:450px';document.body.appendChild(c)}return c})()`;
 async function moveTo(sel: string) {
   const r = await js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;e.scrollIntoView({block:'center',behavior:'smooth'});const b=e.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]})()`);
-  await sleep(500);
-  const r2 = await js(`(()=>{const b=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]})()`);
-  if (!r || !r2) throw new Error(`not found: ${sel}`);
+  if (!r) throw new Error(`not found: ${sel}`);
+  // smooth scrolling keeps moving for a while: wait until the element holds still, or the click lands on another row
+  const at = () => js(`(()=>{const b=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]})()`);
+  let r2 = await at();
+  for (let i = 0; i < 30; i++) { await sleep(120); const n = await at(); if (Math.abs(n[1] - r2[1]) < 0.5 && Math.abs(n[0] - r2[0]) < 0.5) break; r2 = n; }
   await js(`(${cursor}).style.left='${r2[0] - 9}px',(${cursor}).style.top='${r2[1] - 9}px'`);
   await sleep(600);
   return r2;
@@ -81,6 +89,17 @@ async function typeInto(sel: string, text: string, perChar = 4) {
   await js(`document.querySelector(${JSON.stringify(sel)}).value=''`);
   for (const ch of text) { await cdp("Input.insertText", { text: ch }); if (perChar) await sleep(perChar); }
 }
+// the chart opens in the row after the clicked one: bring both above the caption
+const showChart = async (i: string) => { await js(`(()=>{const r=document.querySelector('tr.t[data-i="${i}"]');const n=r?.nextElementSibling;const top=r.getBoundingClientRect().top+scrollY;window.scrollTo({top:top-160,behavior:'smooth'});})()`); await sleep(700);
+  if (!(await js(`!document.getElementById('c${i}').hidden`))) throw new Error(`chart for row ${i} did not open: the click hit another row`);
+};
+// a clean still for the README: caption and cursor hidden for one screenshot
+const stillShot = async (file: string) => {
+  await js(`document.getElementById('__cap').style.opacity=0;document.getElementById('__c').style.opacity=0`); await sleep(350);
+  const shot = await cdp("Page.captureScreenshot", { format: "png" });
+  if (shot?.data) writeFileSync(join(import.meta.dirname, "..", file), Buffer.from(shot.data, "base64"));
+  await js(`document.getElementById('__cap').style.opacity=1;document.getElementById('__c').style.opacity=1`);
+};
 const waitFor = async (expr: string, ms = 120000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await js(expr)) return; await sleep(250); } throw new Error(`timeout: ${expr}`); };
 
 try {
@@ -88,6 +107,7 @@ try {
   await waitFor("document.readyState==='complete' && !!document.getElementById('run')");
   await js(cursor);
   await js(capBox);
+  t0 = Date.now(); // the video starts once the page is ready
   await say("Caller channels post their wins. The coins that died quietly disappear.");
   await sleep(4000);
   await say("Paste a caller's list: token address and time of each call");
@@ -109,19 +129,19 @@ try {
   const pickRow = (status: string, worst: boolean) => js(`(()=>{const rows=[...document.querySelectorAll('tr.t')].map(r=>({i:r.dataset.i,t:r.innerText,n:parseFloat((r.innerText.match(/([+-]\\d+\\.\\d)%/)||[])[1])})).filter(r=>r.t.includes(${JSON.stringify(status)}));if(!rows.length)return null;if(${worst})rows.sort((a,b)=>a.n-b.n);return rows[0]})()`);
   const noExit = await pickRow("could not exit", false);
   if (noExit) {
-    await click(`tr.t[data-i="${noExit.i}"]`); await sleep(5000);
+    await click(`tr.t[data-i="${noExit.i}"]`); await showChart(noExit.i); await sleep(4500);
     await say("Nobody traded it again: you could not sell, so it counts as zero");
     await sleep(4000);
   } else {
     const rug = await pickRow("stop", true);
     if (rug) {
-      await click(`tr.t[data-i="${rug.i}"]`); await sleep(4500);
+      await click(`tr.t[data-i="${rug.i}"]`); await showChart(rug.i); await sleep(4000);
       await say(`A rug: the price fell through the stop inside one candle, so the sale fills at the close. ${rug.n}% on this call`);
       await sleep(5000);
     }
   }
   const tp = await pickRow("take profit", false);
-  if (tp) { await click(`tr.t[data-i="${tp.i}"]`); await say("The winners still count, after fees and slippage"); await sleep(4500); }
+  if (tp) { await click(`tr.t[data-i="${tp.i}"]`); await showChart(tp.i); await stillShot("docs/screenshot-chart.png"); await say("The winners still count, after fees and slippage"); await sleep(4500); }
   await say("Change the rule and test again: take profit 3x, stop at 30%");
   await typeInto("#tp", "3", 80); await typeInto("#sl", "30", 80);
   await click("#run");
