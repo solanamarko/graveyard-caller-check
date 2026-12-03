@@ -47,8 +47,9 @@ let recording = true;
 let t0 = 0;
 const shooter = (async () => {
   while (recording) {
+    if (!t0) { await sleep(50); continue; } // a screenshot sent during navigation can hang; start once the page is ready
     const started = Date.now();
-    const shot = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 85 });
+    const shot = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 85 }, 2000);
     if (shot?.data && t0) {
       const buf = Buffer.from(shot.data, "base64");
       const upTo = Math.max(frame + 1, Math.floor(((Date.now() - t0) / 1000) * FPS));
@@ -104,29 +105,24 @@ const waitFor = async (expr: string, ms = 120000) => { const t = Date.now(); whi
 
 try {
   await cdp("Page.navigate", { url: base + "/" });
-  await waitFor("document.readyState==='complete' && !!document.getElementById('run')");
+  await waitFor("document.readyState==='complete' && !!document.getElementById('field')");
   await js(cursor);
   await js(capBox);
-  t0 = Date.now(); // the video starts once the page is ready
-  await say("Caller channels post their wins. The coins that died quietly disappear.");
-  await sleep(4000);
-  await say("Paste a caller's list: token address and time of each call");
-  await click("#sample");
-  await sleep(2500);
-  await say("Graveyard replays every call on CoinGecko's minute candles, dead pools included");
-  await click("#run");
-  await waitFor("document.getElementById('results').style.display==='block' && !document.getElementById('run').disabled");
-  await sleep(800);
-  await say("Survivors only vs every coin counted, after fees and slippage");
-  await moveTo("#surv"); await sleep(3500);
-  await moveTo("#net"); await sleep(3500);
+  t0 = Date.now(); // the video starts once the page is ready; the page replays the demo list on its own
+  await say("Caller channels post their wins. Graveyard replays every call: one candle per call");
+  await waitFor("/Counting the dead/.test(document.getElementById('lab').textContent)", 60000);
+  await say("Survivors only looks good. Now the dead coins are counted back in");
+  await waitFor("document.getElementById('side').classList.contains('on')", 60000);
+  await sleep(1200);
+  await say("165 of 172 coins are dead today. Every coin counted: −31.7%");
+  await moveTo("#big"); await sleep(3000);
   await say("The gap is what survivor-only backtests hide");
-  await moveTo("#gap"); await sleep(4000);
+  await moveTo("#side"); await sleep(3500);
   await say("Every cost in dollars, and a range instead of one number");
-  await moveTo("#band"); await sleep(6000);
+  await moveTo("#band"); await sleep(5000);
   await say("Each row links to its pool on CoinGecko. Tap one to see the price after the call");
-  // pick rows by what this run actually holds, so a caption never describes a row that is not there
-  const pickRow = (status: string, worst: boolean) => js(`(()=>{const rows=[...document.querySelectorAll('tr.t')].map(r=>({i:r.dataset.i,t:r.innerText,n:parseFloat((r.innerText.match(/([+-]\\d+\\.\\d)%/)||[])[1])})).filter(r=>r.t.includes(${JSON.stringify(status)}));if(!rows.length)return null;if(${worst})rows.sort((a,b)=>a.n-b.n);return rows[0]})()`);
+  // pick rows by what this run actually holds (visible rows only), so a caption never describes a row that is not there
+  const pickRow = (status: string, worst: boolean) => js(`(()=>{const rows=[...document.querySelectorAll('tr.t')].filter(r=>r.offsetParent).map(r=>({i:r.dataset.i,t:r.innerText,n:parseFloat((r.innerText.replace('\u2212','-').match(/([+-]\\d+\\.\\d)%/)||[])[1])})).filter(r=>r.t.includes(${JSON.stringify(status)}));if(!rows.length)return null;if(${worst})rows.sort((a,b)=>a.n-b.n);return rows[0]})()`);
   const noExit = await pickRow("could not exit", false);
   if (noExit) {
     await click(`tr.t[data-i="${noExit.i}"]`); await showChart(noExit.i); await sleep(4500);
@@ -136,7 +132,7 @@ try {
     const rug = await pickRow("stop", true);
     if (rug) {
       await click(`tr.t[data-i="${rug.i}"]`); await showChart(rug.i); await sleep(4000);
-      await say(`A rug: the price fell through the stop inside one candle, so the sale fills at the close. ${rug.n}% on this call`);
+      await say(`A rug: the price fell through the stop inside one candle, so the sale fills at the close. \u2212${Math.abs(rug.n).toFixed(1)}% on this call`);
       await sleep(5000);
     }
   }
@@ -145,10 +141,10 @@ try {
   await say("Change the rule and test again: take profit 3x, stop at 30%");
   await typeInto("#tp", "3", 80); await typeInto("#sl", "30", 80);
   await click("#run");
-  await waitFor("!document.getElementById('run').disabled");
-  await moveTo("#net"); await sleep(4500);
-  await say("Or check yourself: connect a wallet, read-only, and your own buys become the list");
-  await moveTo("#connect"); await sleep(4500);
+  await waitFor("!document.getElementById('run').disabled && document.getElementById('side').classList.contains('on')", 120000);
+  await sleep(1500);
+  await say("Or check yourself: paste a wallet, read-only, and your own buys become the list");
+  await moveTo("#wallet"); await sleep(4500);
   await say("Data by CoinGecko API · runs in your browser · open source");
   await moveTo("footer"); await sleep(4000);
 } finally {
