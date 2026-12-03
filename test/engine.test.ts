@@ -127,3 +127,22 @@ test("a take profit touched only by a spike is not a fill by default, and is und
   const lenient = simulate(call("spike"), deepPool(true), cs, { ...DEFAULT_RULE, timeStopSec: 180 }, { ...noCosts, tpFill: "touch" });
   assert.equal(lenient.status, "take_profit");
 });
+
+test("SOL price scaling: past depth of a SOL-quoted pool grows with the SOL price then, and only for SOL-quoted pools", async () => {
+  const { parsePools: pp, solAt, solRatioFor } = await import("../src/data.ts");
+  const pools = pp(JSON.parse(readFileSync("fixtures/charm-pools.json", "utf8")));
+  const sol = pools.find((p) => p.dex === "pumpswap")!;
+  assert.ok(sol.solNowUsd! > 0); // CHARM's PumpSwap pool is quoted in SOL
+  const days = [k(0, 100, 100, 100, 140), k(86400, 140, 140, 140, 140)];
+  assert.equal(solAt(days, 43200), 120); // halfway through the day, between open and close
+  assert.equal(solAt(days, 3 * 86400), null); // missing day: no guess
+  const p = { ...sol, solNowUsd: 70 };
+  assert.equal(solRatioFor(p, days, 86400 + 10), 2);
+  assert.equal(solRatioFor({ ...sol, solNowUsd: undefined }, days, 86400 + 10), undefined); // USDC-quoted: no scaling
+  const cs = [k(60, 1, 1, 1, 1), k(120, 1, 1.5, 1, 1.4), k(180, 1.4, 1.4, 1.4, 1.4)];
+  const pool = { ...p, priceNowUsd: 1, reserveNowUsd: 20_000 };
+  const r1 = simulate(call("s"), pool, cs, { ...DEFAULT_RULE, timeStopSec: 120 }, DEFAULT_COSTS, 1);
+  const r2 = simulate(call("s"), pool, cs, { ...DEFAULT_RULE, timeStopSec: 120 }, DEFAULT_COSTS, 2);
+  assert.ok(Math.abs(r2.entryDepthUsd! / r1.entryDepthUsd! - Math.SQRT2) < 1e-9);
+  assert.ok(r2.slippageUsd < r1.slippageUsd);
+});

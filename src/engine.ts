@@ -12,6 +12,7 @@ export type PoolSnapshot = {
   reserveNowUsd: number;
   volume24hUsd: number;
   priceNowUsd: number; // base token price now, for the constant-product back-calculation of past depth
+  solNowUsd?: number; // SOL price in the same pool answer, when the pool's quote is SOL (scales past depth with the SOL price)
 };
 
 export type Rule = {

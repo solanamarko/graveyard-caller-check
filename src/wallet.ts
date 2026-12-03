@@ -1,7 +1,8 @@
 // Read-only wallet import: a wallet's past token buys, from Solana RPC, as calls for the Caller check.
 // Nothing is signed. The browser only shares the public address (Phantom/Solflare connect) or the user pastes it.
 
-export const SOL_MINT = "So11111111111111111111111111111111111111112";
+import { SOL_MINT } from "./data.ts";
+export { SOL_MINT };
 export const QUOTE_MINTS = new Set([
   SOL_MINT,
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
@@ -71,7 +72,8 @@ async function rpc(url: string, method: string, params: unknown[]): Promise<any>
 /** A wallet's first buy per token among its last `limit` transactions. Read-only RPC calls. */
 export async function walletBuys(address: string, opts: { rpcUrl?: string; limit?: number; gapMs?: number; concurrency?: number } = {}): Promise<{ buys: Buy[]; scanned: number }> {
   if (!ADDRESS.test(address)) throw new Error("not a Solana address");
-  const url = opts.rpcUrl ?? process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
+  const env = typeof process !== "undefined" ? process.env?.SOLANA_RPC_URL : undefined; // the browser has no process
+  const url = opts.rpcUrl ?? env ?? "https://api.mainnet-beta.solana.com";
   const limit = Math.min(opts.limit ?? 40, 300);
   const sigs: any[] = ((await rpc(url, "getSignaturesForAddress", [address, { limit }])) ?? []).filter((s: any) => !s.err);
   const buys: Buy[] = [];

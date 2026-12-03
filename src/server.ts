@@ -3,15 +3,13 @@
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { backtest, DEFAULT_RULE, DEFAULT_COSTS, type Input, type Rule } from "./engine.ts";
-import { makeClient, loadCall } from "./coingecko.ts";
+import { makeClient } from "./coingecko.ts";
+import { runCheck, MAX_CALLS } from "./data.ts";
 import { walletBuys, ADDRESS } from "./wallet.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const WEB = join(import.meta.dirname, "..", "web");
 const DEMO_CALLS = join(import.meta.dirname, "..", "demo", "calls.txt");
-const MAX_CALLS = 100;
-const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // base58 Solana address
 const LOCAL_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const client = makeClient({ cacheDir: join(import.meta.dirname, "..", "cache"), demoDir: join(import.meta.dirname, "..", "demo", "cache") });
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
@@ -24,29 +22,8 @@ function readBody(req: any): Promise<string> {
   });
 }
 
-async function check(body: any) {
-  const rule: Rule = { ...DEFAULT_RULE, ...(body.rule ?? {}) };
-  const raw = Array.isArray(body.calls) ? body.calls.slice(0, MAX_CALLS) : [];
-  const calls = raw.map((c: any, i: number) => {
-    const mint = String(c?.mint ?? "");
-    const at = Math.floor(Number(c?.at));
-    if (!MINT.test(mint)) throw new Error(`call ${i + 1}: not a Solana token address`);
-    if (!Number.isFinite(at) || at < 1.5e9 || at > Date.now() / 1000) throw new Error(`call ${i + 1}: bad call time`);
-    return { id: String(i + 1), mint, at, label: `Call ${i + 1}` };
-  });
-  const inputs: Input[] = [];
-  for (const c of calls) {
-    try {
-      const { pool, candles } = await loadCall(client, c.mint, c.at, rule.entryDelaySec + rule.maxEntryWaitSec + rule.timeStopSec);
-      inputs.push({ call: c, pool, candles });
-    } catch {
-      inputs.push({ call: c, pool: null, candles: [] });
-    }
-  }
-  const r = backtest(inputs, rule, DEFAULT_COSTS);
-  // a light price series per call for the chart: closes from the call to the end of the hold window
-  const series = inputs.map((x) => x.candles.filter((k) => k.t >= x.call.at - 600 && k.t <= x.call.at + rule.timeStopSec + rule.maxEntryWaitSec).map((k) => [k.t, k.c]));
-  return { source: client.source, ...r, series };
+function check(body: any) {
+  return runCheck(client, Array.isArray(body.calls) ? body.calls : [], body.rule ?? {}, { maxCalls: MAX_CALLS });
 }
 
 createServer(async (req, res) => {
