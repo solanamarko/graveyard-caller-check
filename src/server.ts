@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { makeClient } from "./coingecko.ts";
-import { runCheck, MAX_CALLS } from "./data.ts";
+import { runCheck } from "./data.ts";
 import { walletBuys, ADDRESS } from "./wallet.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -23,7 +23,7 @@ function readBody(req: any): Promise<string> {
 }
 
 function check(body: any) {
-  return runCheck(client, Array.isArray(body.calls) ? body.calls : [], body.rule ?? {}, { maxCalls: MAX_CALLS });
+  return runCheck(client, Array.isArray(body.calls) ? body.calls : [], body.rule ?? {}, { maxCalls: 250 }); // local, own key: the whole recorded demo list fits
 }
 
 createServer(async (req, res) => {

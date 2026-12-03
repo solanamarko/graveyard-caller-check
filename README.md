@@ -25,6 +25,18 @@ node --env-file=.env src/server.ts
 
 Open http://localhost:8787/?demo to run the recorded demo list, or paste your own calls.
 
+**What the demo shows.** 198 real memecoin calls from one caller's anonymised list, 18 September to 1 November 2026, one call per token: the first time each token was called, only calls whose hold window has ended (`scripts/pick-demo.ts`). That is every token in the list, nothing picked out. With the default rule (buy 60 s after the call, $100, take profit 2x, stop 50%, sell after 6 h):
+
+| | |
+|---|---|
+| Survivors only (the 7 tokens still alive) | **+14.9%** |
+| Every coin counted, after costs | **−31.7%** |
+| The gap a survivors-only backtest hides | **47 points** |
+| Dead today | 165 of the 172 counted |
+| Not counted | 9 with no CoinGecko data, 17 never traded after the call (both shown, never silently dropped) |
+
+Small samples swing: the most recent 40 tokens alone hold one survivor that did worse than the rest. That is why the page prints the counts next to every number. CoinGecko's answers for exactly these calls are recorded in `demo/cache` (3 Dec 2026), so the demo runs offline and gives the same numbers for everyone.
+
 Run the tests, or build the static site into `dist/` (any static host serves it):
 
 ```bash
@@ -80,7 +92,7 @@ All market data comes from CoinGecko's onchain API: `pro-api.coingecko.com/api/v
 | `GET /networks/solana/pools/{pool}/ohlcv/minute` | Minute candles from an hour before the call to the end of the hold window, including pools that have since died; paged back 1,000 at a time |
 | `GET /networks/solana/pools/{SOL/USDC pool}/ohlcv/day` | The SOL price on the day of each call, for the SOL factor in past pool depth (one request per run) |
 
-Answers are cached by request, so a rerun costs no calls; a candle window that has not ended yet is never cached, and pool answers expire after 6 hours. `demo/cache` holds recorded answers (1 Dec 2026) for the demo list, so the demo runs offline. Data shown in the app is attributed "Data by CoinGecko API" with a link, following CoinGecko's attribution guide.
+Answers are cached by request, so a rerun costs no calls; a candle window that has not ended yet is never cached, and pool answers expire after 6 hours. `demo/cache` holds recorded answers (3 Dec 2026) for the demo list, so the demo runs offline. Data shown in the app is attributed "Data by CoinGecko API" with a link, following CoinGecko's attribution guide.
 
 ## How Solana is used
 

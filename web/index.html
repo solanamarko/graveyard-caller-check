@@ -92,7 +92,7 @@ const STATIC = document.documentElement.dataset.mode === "static";
 const engine = STATIC ? await import("./js/browser.js") : null;
 const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const short = (a) => a.slice(0, 4) + "…" + a.slice(-4);
-const srcName = { pro: "pro API", demo: "Demo API", public: "public onchain route (GeckoTerminal)" };
+const srcName = { pro: "pro API", demo: "Demo API", public: "public onchain route (GeckoTerminal)", recorded: "recorded CoinGecko answers, no live calls" };
 if (STATIC) {
   $("keybox").hidden = false;
   try { $("cgkey").value = localStorage.getItem("cgDemoKey") ?? ""; } catch {}

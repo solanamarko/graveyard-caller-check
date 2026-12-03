@@ -1,7 +1,7 @@
 // CoinGecko onchain data to backtest inputs. No Node imports: the same file runs on the local server and in the browser.
 import { backtest, poolAlive, DEFAULT_COSTS, DEFAULT_RULE, type Candle, type Costs, type Input, type PoolSnapshot, type Rule } from "./engine.ts";
 
-export type Client = { get: (path: string) => Promise<any>; source: "pro" | "demo" | "public"; calls: () => number };
+export type Client = { get: (path: string) => Promise<any>; source: "pro" | "demo" | "public" | "recorded"; calls: () => number };
 
 /** A wrong or expired key must stop the run with a clear message, never turn every coin into "no data". */
 export class AuthError extends Error {}

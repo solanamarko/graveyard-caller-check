@@ -49,14 +49,21 @@ export function browserClient(key = "", demoBase = "demo/cache/"): Client {
     }
     throw new Error("CoinGecko's public route is busy (rate limit). Wait a minute and run again.");
   }
-  return { get, source: key ? "demo" : "public", calls: () => n };
+  // "recorded" while every answer came from the shipped demo files or this tab's memory, so the label never claims a live route
+  return { get, get source() { return n ? (key ? "demo" : "public") : "recorded"; }, calls: () => n } as Client;
 }
 
 const clients = new Map<string, Client>();
 
-export function check(calls: { mint: string; at: number; label?: string }[], rule: object, onProgress?: (done: number, total: number) => void, key = "") {
+let demoSet: Promise<Set<string>> | null = null;
+const demoKeys = () => (demoSet ??= demoCalls().then((t) => new Set(t.split("\n").map((l) => l.trim()).filter(Boolean))).catch(() => new Set<string>()));
+
+export async function check(calls: { mint: string; at: number; label?: string }[], rule: object, onProgress?: (done: number, total: number) => void, key = "") {
   if (!clients.has(key)) clients.set(key, browserClient(key));
-  return runCheck(clients.get(key)!, calls, rule, { maxCalls: 40, onProgress });
+  // 40 calls per run on the visitor's own rate limit; the recorded demo list needs no live calls, so it runs whole
+  const demo = await demoKeys();
+  const recorded = calls.length > 0 && calls.every((c) => demo.has(`${c.mint} ${Math.floor(c.at)}`));
+  return runCheck(clients.get(key)!, calls, rule, { maxCalls: recorded ? Math.min(calls.length, 250) : 40, onProgress });
 }
 
 export async function wallet(address: string) {
