@@ -35,7 +35,7 @@ const calls = lines.slice(0, limit).map((l, i) => {
 });
 
 const client = makeClient({ demoDir: "demo/cache" });
-console.error(`source: ${client.source === "pro" ? "CoinGecko pro API (key)" : "public GeckoTerminal route (no key: slow)"}, ${calls.length} calls`);
+console.error(`source: ${({ pro: "CoinGecko pro API (key)", demo: "CoinGecko Demo API (key)", public: "public GeckoTerminal route (no key: slow)" } as const)[client.source]}, ${calls.length} calls`);
 const r = await runCheck(client, calls, rule, { maxCalls: Infinity, onProgress: (d, n) => process.stderr.write(`\r${d}/${n}`) });
 process.stderr.write("\n");
 const s = r.summary;

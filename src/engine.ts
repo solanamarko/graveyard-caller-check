@@ -13,6 +13,8 @@ export type PoolSnapshot = {
   volume24hUsd: number;
   priceNowUsd: number; // base token price now, for the constant-product back-calculation of past depth
   solNowUsd?: number; // SOL price in the same pool answer, when the pool's quote is SOL (scales past depth with the SOL price)
+  tokenAlive?: boolean; // survivor test on the token: alive if ANY of its pools passes (set by the data layer)
+  migratedTo?: string; // pump.fun curve call whose token graduated inside the window: candles continue on this pool
 };
 
 export type Rule = {
@@ -34,10 +36,11 @@ export type Costs = {
   deadAfterSec: number; // no trade for this long before the exit time: treated as unsellable
   noExit: "zero" | "lastPrice"; // how an unsellable position is valued
   tpFill: "close" | "touch"; // close: the candle must close at or above the take profit; touch: a spike to it is enough
+  stopFill: "worse" | "level"; // worse: a candle that closes below the stop fills at its close (a rug); level: always at the stop
   nowSec?: number; // a hold window that has not ended by now is "open" and left out (defaults to the clock)
 };
 
-export type Status = "take_profit" | "stop" | "time_stop" | "no_exit" | "open" | "not_entered" | "no_data";
+export type Status = "take_profit" | "stop" | "time_stop" | "no_exit" | "open" | "not_entered" | "no_data" | "fetch_failed";
 
 export type Trade = {
   callId: string;
@@ -83,13 +86,19 @@ export const DEFAULT_COSTS: Costs = {
   deadAfterSec: 3600,
   noExit: "zero",
   tpFill: "close",
+  stopFill: "worse",
 };
 
 export const ALIVE_MIN_RESERVE_USD = 10_000;
 export const ALIVE_MIN_VOLUME24_USD = 1_000;
 
-export function isAlive(p: PoolSnapshot): boolean {
+export function poolAlive(p: PoolSnapshot): boolean {
   return p.reserveNowUsd >= ALIVE_MIN_RESERVE_USD && p.volume24hUsd >= ALIVE_MIN_VOLUME24_USD;
+}
+
+/** Alive today: the token still trades somewhere (any of its pools passes), not only the pool the call was replayed on. */
+export function isAlive(p: PoolSnapshot): boolean {
+  return p.tokenAlive ?? poolAlive(p);
 }
 
 // Pools where liquidity is locked or burned at creation, so k only grows by fees: the pool's reserve today
@@ -138,7 +147,8 @@ function feeFor(dex: string | undefined, costs: Costs): number {
  * - entry at the OPEN of the first candle that starts at or after call time + delay (never a price from before the signal);
  * - inside a candle, if both the stop and the take profit are touched, the stop is assumed first;
  * - a candle that opens beyond a level fills at its open (gaps are not filled at the level);
- * - a take profit counts only if the candle closes at or above it (wicks are not fills); a stop counts on a wick;
+ * - a take profit counts only if the candle closes at or above it (wicks are not fills); a stop counts on a wick,
+ *   and if that candle also CLOSES below the stop (a rug), it fills at the close, not at the level;
  * - at the exit time, if nobody traded for deadAfterSec, the position counts as unsellable (zero by default).
  */
 export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candle[], rule: Rule, costs: Costs, solRatio = 1): Trade {
@@ -155,6 +165,7 @@ export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candl
   const fee = feeFor(pool.dex, costs);
   const entry = candles[ei];
   const entryPx = entry.o;
+  if (!(entryPx > 0) || !Number.isFinite(entryPx)) return { ...base, status: "no_data", note: "no usable price at entry" };
   const ed = depthAt(candles, entry.t, entryPx, pool, costs, solRatio);
   const entryDepth = ed.usd;
   const spend = rule.sizeUsd - costs.txCostUsd; // tx cost paid from the size
@@ -177,7 +188,7 @@ export function simulate(call: Call, pool: PoolSnapshot | null, candlesIn: Candl
     const first = i === ei;
     if (!first && k.o <= slPx) { status = "stop"; exitPx = k.o; exitT = k.t; break; }
     if (!first && k.o >= tpPx) { status = "take_profit"; exitPx = k.o; exitT = k.t; break; }
-    if (k.l <= slPx) { status = "stop"; exitPx = slPx; exitT = k.t; break; }
+    if (k.l <= slPx) { status = "stop"; exitPx = costs.stopFill === "worse" && k.c < slPx ? k.c : slPx; exitT = k.t; break; }
     // a take profit needs the candle to CLOSE at or above the level: a one-candle spike (often a sandwich) is not a fill you could get
     if (k.h >= tpPx && (costs.tpFill === "touch" || k.c >= tpPx)) { status = "take_profit"; exitPx = tpPx; exitT = k.t; break; }
     lastTradeT = k.t;
@@ -232,6 +243,7 @@ export type Summary = {
   notEntered: number;
   open: number; // hold window still running: left out
   noData: number;
+  fetchFailed: number; // CoinGecko did not answer for these: not counted, and shown
   takeProfit: number;
   stops: number;
   timeStops: number;
@@ -249,7 +261,7 @@ export type Summary = {
 };
 
 export function summarize(trades: Trade[], rule: Rule): Summary {
-  const entered = trades.filter((t) => t.status !== "not_entered" && t.status !== "no_data" && t.status !== "open");
+  const entered = trades.filter((t) => t.status !== "not_entered" && t.status !== "no_data" && t.status !== "open" && t.status !== "fetch_failed");
   const surv = entered.filter((t) => t.alive);
   const sum = (xs: Trade[], f: (t: Trade) => number) => xs.reduce((a, t) => a + f(t), 0);
   const invested = entered.length * rule.sizeUsd;
@@ -262,6 +274,7 @@ export function summarize(trades: Trade[], rule: Rule): Summary {
     notEntered: trades.filter((t) => t.status === "not_entered").length,
     open: trades.filter((t) => t.status === "open").length,
     noData: trades.filter((t) => t.status === "no_data").length,
+    fetchFailed: trades.filter((t) => t.status === "fetch_failed").length,
     takeProfit: entered.filter((t) => t.status === "take_profit").length,
     stops: entered.filter((t) => t.status === "stop").length,
     timeStops: entered.filter((t) => t.status === "time_stop").length,
@@ -279,12 +292,14 @@ export function summarize(trades: Trade[], rule: Rule): Summary {
   };
 }
 
-export type Input = { call: Call; pool: PoolSnapshot | null; candles: Candle[]; solRatio?: number }; // solRatio = SOL price at the call / SOL price now
+export type Input = { call: Call; pool: PoolSnapshot | null; candles: Candle[]; solRatio?: number; failed?: string }; // solRatio = SOL price at the call / SOL price now; failed = CoinGecko did not answer
 
-/** Base case plus the sensitivity band (pool depth halved and doubled, and unsellable valued at last price). */
+/** Base case plus the sensitivity band: pool depth halved and doubled, unsellable at last price, spikes and stops at the level, unpriced coins as losses. */
 export function backtest(inputs: Input[], rule: Rule = DEFAULT_RULE, costs: Costs = DEFAULT_COSTS) {
   const run = (c: Costs) => {
-    const trades = inputs.map((x) => simulate(x.call, x.pool, x.candles, rule, c, x.solRatio ?? 1));
+    const trades = inputs.map((x): Trade => x.failed
+      ? { callId: x.call.id, calledAt: x.call.at, label: x.call.label, mint: x.call.mint, status: "fetch_failed", feesUsd: 0, slippageUsd: 0, txUsd: 0, pnlUsd: 0, netReturn: 0, alive: false, note: x.failed }
+      : simulate(x.call, x.pool, x.candles, rule, c, x.solRatio ?? 1));
     return { trades, summary: summarize(trades, rule) };
   };
   const base = run(costs);
@@ -297,6 +312,14 @@ export function backtest(inputs: Input[], rule: Rule = DEFAULT_RULE, costs: Cost
       deepPools: run({ ...costs, depthScale: costs.depthScale * 2 }).summary.netReturn,
       sellableAtLastPrice: run({ ...costs, noExit: "lastPrice" }).summary.netReturn,
       takeProfitOnSpikes: run({ ...costs, tpFill: "touch" }).summary.netReturn,
+      stopsAtLevel: run({ ...costs, stopFill: "level" }).summary.netReturn,
+      // the coins we could not price (no pool, no candles, no answer) counted as total losses instead of left out
+      uncountedAsLosses: (() => {
+        const s = base.summary;
+        const n = s.noData + s.fetchFailed;
+        const inv = s.invested + n * rule.sizeUsd;
+        return inv ? (s.pnlUsd - n * rule.sizeUsd) / inv : 0;
+      })(),
     },
   };
 }

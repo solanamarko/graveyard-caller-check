@@ -1,7 +1,10 @@
 // CoinGecko onchain data to backtest inputs. No Node imports: the same file runs on the local server and in the browser.
-import { backtest, DEFAULT_COSTS, DEFAULT_RULE, type Candle, type Costs, type Input, type PoolSnapshot, type Rule } from "./engine.ts";
+import { backtest, poolAlive, DEFAULT_COSTS, DEFAULT_RULE, type Candle, type Costs, type Input, type PoolSnapshot, type Rule } from "./engine.ts";
 
-export type Client = { get: (path: string) => Promise<any>; source: "pro" | "public"; calls: () => number };
+export type Client = { get: (path: string) => Promise<any>; source: "pro" | "demo" | "public"; calls: () => number };
+
+/** A wrong or expired key must stop the run with a clear message, never turn every coin into "no data". */
+export class AuthError extends Error {}
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 // Raydium SOL/USDC, the deepest SOL pool: its day candles give the SOL price at any call time
@@ -35,27 +38,50 @@ export function parseOhlcv(json: any): Candle[] {
  * a graduated pool (any DEX but the pump.fun curve) beats the curve; then the earliest created.
  */
 export function choosePool(pools: PoolSnapshot[], at: number): PoolSnapshot | null {
-  const open = pools.filter((p) => p.createdAt === null || p.createdAt <= at);
+  const known = pools.filter((p) => p.createdAt !== null && p.createdAt <= at);
+  const open = known.length ? known : pools.filter((p) => p.createdAt === null); // a pool with no creation date only as a last resort
   if (!open.length) return null;
   const graduated = open.filter((p) => p.dex !== "pump-fun");
   const pick = (graduated.length ? graduated : open).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
   return pick[0];
 }
 
-/** Pool list plus minute candles covering one hour before the call to the end of the hold window. */
-export async function loadCall(client: Client, mint: string, at: number, windowSec: number) {
-  const pools = parsePools(await client.get(`/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`));
-  const pool = choosePool(pools, at);
-  if (!pool) return { pool: null, candles: [] as Candle[] };
-  const candles: Candle[] = [];
-  let before = at + windowSec + 60;
-  for (let page = 0; page < 5; page++) {
-    const got = parseOhlcv(await client.get(`/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=${Math.floor(before)}`));
-    candles.unshift(...got.filter((k) => !candles.some((x) => x.t === k.t)));
-    if (got.length < 1000 || got[0].t <= at - 3600) break;
+export const MAX_PAGES = 20; // 20 x 1,000 minute candles: about 13 days of an active pool, more than any hold window allowed
+
+/** Minute candles of one pool from `from` to `to`, loaded backwards 1,000 at a time until `from` is covered. */
+export async function poolCandles(client: Client, pool: string, from: number, to: number): Promise<Candle[]> {
+  const byT = new Map<number, Candle>();
+  let before = to;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const got = parseOhlcv(await client.get(`/networks/solana/pools/${encodeURIComponent(pool)}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=${Math.floor(before)}`));
+    for (const k of got) byT.set(k.t, k);
+    if (got.length < 1000 || got[0].t <= from) break;
     before = got[0].t;
   }
-  return { pool, candles: candles.filter((k) => k.t >= at - 3600 && k.t <= at + windowSec + 60) };
+  return [...byT.values()].filter((k) => k.t >= from && k.t <= to).sort((a, b) => a.t - b.t);
+}
+
+/**
+ * Pool list plus minute candles from one hour before the call to the end of the hold window.
+ * A call on the pump.fun curve whose token graduated inside the window continues on the graduated pool, so a
+ * migration is not mistaken for a dead coin. The survivor test looks at every pool of the token.
+ */
+export async function loadCall(client: Client, mint: string, at: number, windowSec: number) {
+  const pools = parsePools(await client.get(`/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`));
+  const chosen = choosePool(pools, at);
+  if (!chosen) return { pool: null, candles: [] as Candle[] };
+  const pool: PoolSnapshot = { ...chosen, tokenAlive: pools.some(poolAlive) };
+  const from = at - 3600, to = at + windowSec + 60;
+  let candles = await poolCandles(client, pool.address, from, to);
+  if (pool.dex === "pump-fun") {
+    const grad = pools.filter((p) => p.dex !== "pump-fun" && p.createdAt !== null && p.createdAt > at && p.createdAt < to).sort((a, b) => a.createdAt! - b.createdAt!)[0];
+    if (grad) {
+      const after = await poolCandles(client, grad.address, grad.createdAt!, to);
+      candles = [...candles.filter((k) => k.t < grad.createdAt!), ...after.filter((k) => k.t >= grad.createdAt!)];
+      pool.migratedTo = grad.address;
+    }
+  }
+  return { pool, candles };
 }
 
 /** SOL day candles up to the day after the latest call: one request covers about 1,000 days of calls. */
@@ -64,11 +90,10 @@ export async function solHistory(client: Client, latestAt: number): Promise<Cand
   return parseOhlcv(await client.get(`/networks/solana/pools/${SOL_USDC_POOL}/ohlcv/day?aggregate=1&limit=1000&currency=usd&before_timestamp=${before}`));
 }
 
-/** SOL price at time t, read along the day candle that contains it (open to close). Null when the day is missing. */
+/** SOL price on the day of t: that day's open, known at the start of the day (no look-ahead). Null when the day is missing. */
 export function solAt(days: Candle[], t: number): number | null {
   const k = days.find((d) => d.t <= t && t < d.t + 86400);
-  if (!k) return null;
-  return k.o + (k.c - k.o) * ((t - k.t) / 86400);
+  return k ? k.o : null;
 }
 
 /**
@@ -94,14 +119,18 @@ export async function runCheck(client: Client, raw: CallIn[], ruleIn: Partial<Ru
     if (!Number.isFinite(at) || at < 1.5e9 || at > now) throw new Error(`call ${i + 1}: bad call time`);
     return { id: String(i + 1), mint, at, label: typeof c?.label === "string" && c.label ? c.label.slice(0, 40) : `Call ${i + 1}` };
   });
+  if (!(rule.sizeUsd > 1) || !(rule.timeStopSec > 0) || rule.timeStopSec > 7 * 86400 || rule.entryDelaySec < 0) throw new Error("rule: size over $1, hold between 1 minute and 7 days, delay not negative");
+  // the same token called again: still a trade (a follower would buy again), but marked
+  calls.forEach((c, i) => { const first = calls.findIndex((x) => x.mint === c.mint); if (first < i) c.label += ` (again, see ${calls[first].label})`; });
   const window = rule.entryDelaySec + rule.maxEntryWaitSec + rule.timeStopSec;
   const inputs: Input[] = [];
   for (const c of calls) {
     try {
       const { pool, candles } = await loadCall(client, c.mint, c.at, window);
       inputs.push({ call: c, pool, candles });
-    } catch {
-      inputs.push({ call: c, pool: null, candles: [] });
+    } catch (e) {
+      if (e instanceof AuthError) throw e;
+      inputs.push({ call: c, pool: null, candles: [], failed: (e as Error).message });
     }
     opts.onProgress?.(inputs.length, calls.length);
   }
@@ -114,5 +143,6 @@ export async function runCheck(client: Client, raw: CallIn[], ruleIn: Partial<Ru
   // a light price series per call for the chart: closes from 10 minutes before the call to the end of the hold window
   const series = inputs.map((x) => x.candles.filter((k) => k.t >= x.call.at - 600 && k.t <= x.call.at + rule.timeStopSec + rule.maxEntryWaitSec).map((k) => [k.t, k.c]));
   const solAdjusted = inputs.filter((x) => x.solRatio !== undefined).length;
-  return { source: client.source, ...r, series, solAdjusted };
+  const pools = inputs.map((x) => x.pool ? { address: x.pool.address, dex: x.pool.dex, migratedTo: x.pool.migratedTo ?? null } : null);
+  return { source: client.source, ...r, series, pools, solAdjusted };
 }

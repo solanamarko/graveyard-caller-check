@@ -57,4 +57,4 @@ createServer(async (req, res) => {
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: (e as Error).message }));
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Caller check on http://localhost:${PORT} (data: ${client.source === "pro" ? "CoinGecko pro API" : "public route, no key"})`));
+}).listen(PORT, "127.0.0.1", () => console.log(`Caller check on http://localhost:${PORT} (data: ${({ pro: "CoinGecko pro API", demo: "CoinGecko Demo API", public: "public route, no key" } as const)[client.source]})`));

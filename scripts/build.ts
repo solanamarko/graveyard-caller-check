@@ -33,7 +33,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src https://fonts.gstatic.com",
   "img-src 'self' data:",
-  "connect-src 'self' https://api.geckoterminal.com https://api.mainnet-beta.solana.com",
+  "connect-src 'self' https://api.geckoterminal.com https://api.coingecko.com https://solana-rpc.publicnode.com",
   "frame-ancestors 'none'",
   "base-uri 'none'",
 ].join("; ");

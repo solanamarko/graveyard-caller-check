@@ -18,18 +18,21 @@ test("CHARM, real CoinGecko candles: matches the hand calculation to the cent", 
   const candles = parseOhlcv(JSON.parse(readFileSync("fixtures/charm-ohlcv-minute.json", "utf8")));
   assert.equal(pool.dex, "pumpswap"); // graduated pool beats the pump.fun curve
   const t = simulate(call("charm", at), pool, candles, DEFAULT_RULE, DEFAULT_COSTS);
-  // Independent check (Python, 01.12.2026): entry 1789759860 at 0.0003151373815720202. The 2x touch after 70 min
-  // was a spike that closed below 2x, so it is not a fill; the stop fires 126 min after entry at half the entry price.
-  // Depth in 29,813.42, out 21,081.27, fees 0.4474, slippage 0.8922, pnl -51.0092.
+  // Independent check (Python, 03.12.2026): entry 1789759860 at 0.0003151373815720202. The 2x touch after 70 min
+  // was a spike that closed below 2x, so it is not a fill. 126 min after entry one candle opens at 0.000351 and closes at
+  // 0.0001337, below the stop (0.0001576): a rug inside one minute, so the stop fills at that close, not at the level.
+  // Depth in 29,813.42, out 19,419.34, fees 0.4251, slippage 0.8418, pnl -58.4289. Filling at the level would show -51.01.
   assert.equal(t.status, "stop");
   assert.equal(t.entryT, 1789759860);
   assert.equal(t.exitT! - t.entryT!, 126 * 60);
   assert.equal(t.depthMethod, "constant_product");
   assert.equal(cents(t.entryDepthUsd!), 29813.42);
-  assert.equal(cents(t.exitDepthUsd!), 21081.27);
-  assert.equal(cents(t.feesUsd), 0.45);
-  assert.equal(cents(t.slippageUsd), 0.89);
-  assert.equal(cents(t.pnlUsd), -51.01);
+  assert.equal(cents(t.exitDepthUsd!), 19419.34);
+  assert.equal(cents(t.feesUsd), 0.43);
+  assert.equal(cents(t.slippageUsd), 0.84);
+  assert.equal(cents(t.pnlUsd), -58.43);
+  const atLevel = simulate(call("charm", at), pool, candles, DEFAULT_RULE, { ...DEFAULT_COSTS, stopFill: "level" });
+  assert.equal(cents(atLevel.pnlUsd), -51.01);
   // the lenient reading (a spike to 2x counts) gives the earlier hand-checked +95.35
   const lenient = simulate(call("charm", at), pool, candles, DEFAULT_RULE, { ...DEFAULT_COSTS, tpFill: "touch" });
   assert.equal(lenient.status, "take_profit");
@@ -101,7 +104,9 @@ test("the band: shallower pools never look better than deeper ones", () => {
   const pool = choosePool(parsePools(JSON.parse(readFileSync("fixtures/charm-pools.json", "utf8"))), at)!;
   const candles = parseOhlcv(JSON.parse(readFileSync("fixtures/charm-ohlcv-minute.json", "utf8")));
   const r = backtest([{ call: call("charm", at), pool, candles }]);
-  assert.ok(r.band.shallowPools <= r.summary.netReturn && r.summary.netReturn <= r.band.deepPools);
+  // strict: on a constant-product pool the depth must move the result (a band that ignored depthScale would tie)
+  assert.ok(r.band.shallowPools < r.summary.netReturn && r.summary.netReturn < r.band.deepPools);
+  assert.ok(r.band.stopsAtLevel > r.summary.netReturn); // CHARM's stop candle closed below the stop
 });
 
 test("no trade inside the entry window: not entered and not counted", () => {
@@ -134,7 +139,7 @@ test("SOL price scaling: past depth of a SOL-quoted pool grows with the SOL pric
   const sol = pools.find((p) => p.dex === "pumpswap")!;
   assert.ok(sol.solNowUsd! > 0); // CHARM's PumpSwap pool is quoted in SOL
   const days = [k(0, 100, 100, 100, 140), k(86400, 140, 140, 140, 140)];
-  assert.equal(solAt(days, 43200), 120); // halfway through the day, between open and close
+  assert.equal(solAt(days, 43200), 100); // the day's open: known at the start of the day, never its close (no look-ahead)
   assert.equal(solAt(days, 3 * 86400), null); // missing day: no guess
   const p = { ...sol, solNowUsd: 70 };
   assert.equal(solRatioFor(p, days, 86400 + 10), 2);

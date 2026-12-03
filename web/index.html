@@ -58,9 +58,10 @@ footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mut
       <div class="k" style="margin-top:16px">Rule</div>
       <div class="row"><div><label>Buy after (s)</label><input id="delay" value="60"></div><div><label>Size ($)</label><input id="size" value="100"></div></div>
       <div class="row"><div><label>Take profit (x)</label><input id="tp" value="2"></div><div><label>Stop (−%)</label><input id="sl" value="50"></div><div><label>Sell after (h)</label><input id="hold" value="6"></div></div>
+      <div id="keybox" hidden><label for="cgkey">Your CoinGecko Demo API key (optional: faster, stays in this browser)</label><input id="cgkey" placeholder="CG-…" spellcheck="false" autocomplete="off"></div>
       <button class="btn" id="run">Run caller check</button>
       <div class="err" id="err"></div>
-      <p class="note">Nothing is signed or traded. Fills are conservative: next candle open after the call, stop before take profit when both are touched, a take profit only when the candle closes there (spikes are not fills), and a coin nobody traded for an hour before the exit counts as zero.</p>
+      <p class="note">Nothing is signed or traded. Fills are conservative: next candle open after the call, stop before take profit when both are touched, a take profit only when the candle closes there (spikes are not fills), a stop inside a crash candle at that candle's close, and a coin nobody traded for an hour before the exit counts as zero.</p>
     </div>
     <div>
       <div id="empty" class="card"><h1>What following these calls really returned</h1><p class="sub">Paste calls on the left. You get two numbers: what a survivors-only backtest says, and what you would really have made with every dead coin counted, after fees and slippage.</p></div>
@@ -74,7 +75,7 @@ footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mut
           <div class="cost" id="band" style="margin-top:12px"></div>
         </div>
         <div class="grid g3" style="margin-bottom:14px">
-          <div class="card"><div class="k">Dead today</div><div class="v" id="dead"></div><div class="cost">pool reserve under $10k or under $1k traded in 24 h</div></div>
+          <div class="card"><div class="k">Dead today</div><div class="v" id="dead"></div><div class="cost">no pool of the token has $10k reserve and $1k traded in 24 h</div></div>
           <div class="card"><div class="k">Hit take profit</div><div class="v good" id="tps"></div><div class="cost" id="tpsub"></div></div>
           <div class="card"><div class="k">Could not exit</div><div class="v bad" id="noexit"></div><div class="cost">counted at zero</div></div>
         </div>
@@ -82,24 +83,32 @@ footer{margin-top:22px;font-size:12px;color:var(--mute)}footer a{color:var(--mut
       </div>
     </div>
   </div>
-  <footer>Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a> · onchain pools and minute candles · pool depth from the constant-product formula on today's reserve where the pool is constant product, otherwise a capped volume estimate</footer>
+  <footer>Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a> <span id="srcnote"></span> · onchain pools and minute candles · pool depth from the constant-product formula on today's reserve where the pool is constant product, otherwise a capped volume estimate</footer>
 </div>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 // Static site (dist/): the engine runs in this browser and calls CoinGecko's public route directly. Local server: /api.
 const STATIC = document.documentElement.dataset.mode === "static";
 const engine = STATIC ? await import("./js/browser.js") : null;
+const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const short = (a) => a.slice(0, 4) + "…" + a.slice(-4);
+const srcName = { pro: "pro API", demo: "Demo API", public: "public onchain route (GeckoTerminal)" };
+if (STATIC) {
+  $("keybox").hidden = false;
+  try { $("cgkey").value = localStorage.getItem("cgDemoKey") ?? ""; } catch {}
+  $("cgkey").onchange = () => { try { $("cgkey").value.trim() ? localStorage.setItem("cgDemoKey", $("cgkey").value.trim()) : localStorage.removeItem("cgDemoKey"); } catch {} };
+}
 const post = async (url, body) => { const r = await (await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json(); if (r.error) throw new Error(r.error); return r; };
 const api = {
   demo: async () => STATIC ? engine.demoCalls() : (await fetch("/api/demo")).text(),
   wallet: (address) => STATIC ? engine.wallet(address) : post("/api/wallet", { address }),
-  check: (calls, rule, onProgress) => STATIC ? engine.check(calls, rule, onProgress) : post("/api/check", { calls, rule }),
+  check: (calls, rule, onProgress) => STATIC ? engine.check(calls, rule, onProgress, $("cgkey").value.trim()) : post("/api/check", { calls, rule }),
 };
 const pct = (x) => x === null || x === undefined ? "n/a" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
 const usd = (x) => "$" + x.toFixed(2);
 const px = (x) => x === undefined ? "–" : x === 0 ? "0" : "$" + (x < 0.01 ? x.toPrecision(3) : x.toFixed(4));
 const when = (t) => { const d = new Date(t * 1000); return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }); };
-const names = { take_profit: "take profit", stop: "stop", time_stop: "time stop", no_exit: "could not exit", open: "still open", not_entered: "not entered", no_data: "no data" };
+const names = { take_profit: "take profit", stop: "stop", time_stop: "time stop", no_exit: "could not exit", open: "still open", not_entered: "not entered", no_data: "no data", fetch_failed: "no answer" };
 $("connect").onclick = async () => {
   const p = window.phantom?.solana ?? window.solflare ?? window.solana;
   if (!p) { $("wnote").textContent = "No Phantom or Solflare found in this browser. Paste the address instead."; return; }
@@ -113,7 +122,7 @@ $("import").onclick = async () => {
   try {
     const r = await api.wallet(address);
     $("calls").value = r.buys.map((b) => `${b.mint} ${b.at}`).join("\n");
-    $("wnote").textContent = `${r.buys.length} tokens bought in the last ${r.scanned} transactions. Each first buy is now a call: press Run.`;
+    $("wnote").textContent = `${r.buys.length} token${r.buys.length === 1 ? "" : "s"} bought in the last ${r.scanned} transactions. Each first buy is now a call: press Run.`;
   } catch (e) { $("wnote").textContent = e.message; }
 };
 $("sample").onclick = async () => { $("calls").value = (await api.demo()).trim(); };
@@ -155,18 +164,23 @@ function render(r) {
   $("net").textContent = pct(s.netReturn); $("net").className = "v " + (s.netReturn < 0 ? "bad" : "good");
   $("surv").textContent = s.survivorsEntered ? pct(s.survivorsNetReturn) : "none alive";
   $("gap").textContent = s.survivorshipGapPts === null ? "n/a" : s.survivorshipGapPts.toFixed(0) + " pts";
-  $("costs").textContent = `${s.entered} entered${s.open ? ` · ${s.open} still open, left out` : ""} · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
-  $("band").textContent = `If pools were half as deep: ${pct(r.band.shallowPools)} · twice as deep: ${pct(r.band.deepPools)} · if dead coins could be sold at their last price: ${pct(r.band.sellableAtLastPrice)} · if one-candle spikes to the take profit could be sold: ${pct(r.band.takeProfitOnSpikes)}`;
+  const uncounted = s.noData + s.fetchFailed;
+  $("costs").textContent = `${s.entered} of ${s.calls} calls counted${uncounted ? ` · ${uncounted} with no CoinGecko data, not counted` : ""}${s.notEntered ? ` · ${s.notEntered} never traded after the call` : ""}${s.open ? ` · ${s.open} still open` : ""} · fees ${usd(s.feesUsd)} · slippage ${usd(s.slippageUsd)} · network ${usd(s.txUsd)}`;
+  $("band").textContent = `The range: pools half as deep ${pct(r.band.shallowPools)} · twice as deep ${pct(r.band.deepPools)} · dead coins sold at their last price ${pct(r.band.sellableAtLastPrice)} · one-candle spikes counted as sales ${pct(r.band.takeProfitOnSpikes)} · stops always at the level ${pct(r.band.stopsAtLevel)}${uncounted ? ` · the ${uncounted} uncounted coins as total losses ${pct(r.band.uncountedAsLosses)}` : ""}`;
+  $("srcnote").textContent = r.source ? `(${srcName[r.source] ?? r.source})` : "";
   $("dead").textContent = `${s.deadNow} / ${s.entered}`; $("tps").textContent = s.takeProfit; $("tpsub").textContent = `stops ${s.stops} · time stops ${s.timeStops}`; $("noexit").textContent = s.noExit;
   let h = "<tr><th>Call</th><th>Called (UTC)</th><th>Buy</th><th>Sell</th><th>Outcome</th><th>Net</th></tr>";
   r.trades.forEach((t, i) => {
-    h += `<tr class="t" data-i="${i}"><td>${t.label}${t.alive ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${t.status === "not_entered" || t.status === "no_data" || t.status === "open" ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
+    const p = r.pools?.[i];
+    const link = p ? ` <a class="m" href="https://www.geckoterminal.com/solana/pools/${encodeURIComponent(p.address)}" target="_blank" rel="noopener" title="pool on GeckoTerminal (CoinGecko)">${esc(short(t.mint))}↗</a>${p.migratedTo ? " <span class='tag'>graduated</span>" : ""}` : ` <span class="m note">${esc(short(t.mint))}</span>`;
+    h += `<tr class="t" data-i="${i}"><td>${esc(t.label)}${link}${t.alive || t.status === "no_data" || t.status === "fetch_failed" ? "" : " <span class='tag no_exit'>dead today</span>"}</td><td class="m">${when(t.calledAt)}</td><td class="m">${px(t.entryPx)}</td><td class="m">${px(t.exitPx)}</td><td><span class="tag ${t.status}">${names[t.status]}</span></td><td class="m ${t.netReturn < 0 ? "bad" : "good"}">${["not_entered", "no_data", "open", "fetch_failed"].includes(t.status) ? "–" : pct(t.netReturn)}</td></tr><tr class="chart" id="c${i}" hidden><td colspan="6"></td></tr>`;
   });
   $("tbl").innerHTML = h;
   const openRow = new URLSearchParams(location.search).get("open");
-  document.querySelectorAll("tr.t").forEach((tr) => tr.onclick = () => {
+  document.querySelectorAll("tr.t").forEach((tr) => tr.onclick = (ev) => {
+    if (ev.target.closest("a")) return; // the pool link opens GeckoTerminal, not the chart
     const i = +tr.dataset.i, row = $("c" + i);
-    if (row.hidden && !row.dataset.done) { row.firstElementChild.innerHTML = chart(r.series[i] || [], r.trades[i]); row.dataset.done = 1; }
+    if (row.hidden && !row.dataset.done) { row.firstElementChild.innerHTML = chart(r.series[i] || [], r.trades[i]) + (r.trades[i].note ? `<div class="note">${esc(r.trades[i].note)}</div>` : ""); row.dataset.done = 1; }
     row.hidden = !row.hidden;
   });
   if (openRow) document.querySelector(`tr.t[data-i="${+openRow - 1}"]`)?.click();
