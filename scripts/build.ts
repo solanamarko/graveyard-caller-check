@@ -24,6 +24,13 @@ writeFileSync(join(out, "index.html"), html);
 mkdirSync(join(out, "demo"), { recursive: true });
 cpSync(join(root, "demo", "calls.txt"), join(out, "demo", "calls.txt"));
 cpSync(join(root, "demo", "cache"), join(out, "demo", "cache"), { recursive: true });
+// The same recorded answers as one file keyed by request path, so the page loads the demo in one request, not ~240 in a row
+const bundle: Record<string, unknown> = {};
+for (const f of readdirSync(join(root, "demo", "cache"))) {
+  const j = JSON.parse(readFileSync(join(root, "demo", "cache", f), "utf8"));
+  if (typeof j?.path === "string") bundle[j.path] = j.body;
+}
+writeFileSync(join(out, "demo", "bundle.json"), JSON.stringify(bundle));
 cpSync(join(root, "docs"), join(out, "docs"), { recursive: true });
 
 // Security headers for Vercel (or any host that reads vercel.json): the page may only talk to CoinGecko and Solana RPC.

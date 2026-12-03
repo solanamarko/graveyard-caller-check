@@ -10,7 +10,7 @@ Built for **Long Tail**, the CoinGecko API x Superteam hackathon on Solana, Trad
 
 ## Try it
 
-- **Live site** (no install, no key): `<live link after deploy>`. The engine runs in your browser and calls CoinGecko's onchain API from it, so you use your own rate limit. Paste your own CoinGecko Demo API key in the page for more calls per minute; it stays in your browser.
+- **Live site** (no install, no key): https://graveyard-caller-check.vercel.app. The engine runs in your browser and calls CoinGecko's onchain API from it, so you use your own rate limit. Paste your own CoinGecko Demo API key in the page for more calls per minute; it stays in your browser.
 - **Locally**, for long lists with an Analyst or Demo key kept on your machine: the 3 commands below.
 
 ## Quick start (3 commands)

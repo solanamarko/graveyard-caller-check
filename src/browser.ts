@@ -13,7 +13,11 @@ async function sha1(s: string): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function browserClient(key = "", demoBase = "demo/cache/"): Client {
+// Every recorded answer in one file (written by scripts/build.ts); null when it can't load, then the per-file copies are tried
+let bundle: Promise<Record<string, any> | null> | null = null;
+const loadBundle = (url: string) => (bundle ??= fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+
+export function browserClient(key = "", demoBase = "demo/cache/", bundleUrl = "demo/bundle.json"): Client {
   const base = key ? DEMO : PUBLIC;
   const headers: Record<string, string> = key ? { accept: "application/json", "x-cg-demo-api-key": key } : { accept: "application/json" };
   const memo = new Map<string, any>();
@@ -21,11 +25,15 @@ export function browserClient(key = "", demoBase = "demo/cache/"): Client {
   let n = 0;
   async function get(path: string): Promise<any> {
     if (memo.has(path)) return memo.get(path);
-    const name = (await sha1(path)) + ".json";
-    const demo = await fetch(demoBase + name).catch(() => null);
-    if (demo?.ok) {
-      const j = await demo.json().catch(() => null);
-      if (j?.path === path) { memo.set(path, j.body); return j.body; }
+    const recorded = await loadBundle(bundleUrl);
+    if (recorded && Object.hasOwn(recorded, path)) { memo.set(path, recorded[path]); return recorded[path]; }
+    if (!recorded) {
+      const name = (await sha1(path)) + ".json";
+      const demo = await fetch(demoBase + name).catch(() => null);
+      if (demo?.ok) {
+        const j = await demo.json().catch(() => null);
+        if (j?.path === path) { memo.set(path, j.body); return j.body; }
+      }
     }
     try {
       const saved = sessionStorage.getItem("cg:" + path);
