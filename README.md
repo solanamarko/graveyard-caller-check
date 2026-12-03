@@ -18,7 +18,7 @@ Built for **Long Tail**, the CoinGecko API x Superteam hackathon on Solana, Trad
 Needs Node 23.6 or newer (TypeScript runs directly, no build step, no dependencies).
 
 ```bash
-git clone <this repo> && cd graveyard
+git clone https://github.com/solanamarko/graveyard-caller-check.git && cd graveyard-caller-check
 cp .env.example .env        # add COINGECKO_API_KEY and COINGECKO_PLAN (optional: the demo works without them)
 node --env-file=.env src/server.ts
 ```
